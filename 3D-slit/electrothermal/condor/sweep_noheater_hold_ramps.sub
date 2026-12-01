@@ -1,0 +1,51 @@
+# Ramp-rate variant of sweep_noheater_hold.sub: same physics (heater off,
+# 30 s log-dt post-ramp hold, 18 h wall budget, site exclusions, same
+# payload_hold.tar.gz), but ramp_rate is a PER-JOB queue column instead of
+# the fixed 20 A/s. Queue: ratios_hold_ramps.txt (ratio,label,runaway_tmax,
+# ramp_rate) -- 10 ratios (1.065..1.475) x ramps 5/10/40/80 A/s = 40 jobs.
+# All ratios > 1, so runaway_tmax is 250 throughout (the 900/250 split's
+# above-Ic half).
+#
+# Labels hold30_r1p065-ramp5 etc. -- the -rampN suffix keeps them distinct
+# from the 20 A/s hold30_<label> runs; outputs land in the same
+# ../runs_hold30/ once moved.
+#
+#   ./make_payload.sh payload_hold.tar.gz   # only if code changed since the hold sweep
+#   mkdir -p logs && condor_submit sweep_noheater_hold_ramps.sub
+
+universe        = container
+container_image = docker://ghcr.io/rosepowers29/local-freefem-electrothermal@sha256:8b39db74c15d90180fb623cda03211d434ce619cd3786c3abbd37de930aed37c
+requirements = (Arch == "X86_64") && (GLIDEIN_ResourceName =!= "MTState-Tempest-CE1") && (GLIDEIN_ResourceName =!= "IU-Jetstream2-Backfill")
+
+executable      = condor_run_ratio.sh
+environment     = "PAYLOAD=payload_hold.tar.gz"
+
+hold_time        = 30
+hold_dt_frac     = 0.05
+hold_dt_max      = 1.0
+hold_max_rise    = 5.0
+tag              = hold30
+max_wall_seconds = 64800
+
+arguments       = $(ratio) $(tag)_$(label) --ramp-rate $(ramp_rate) --ramp-dt 999 --runaway-tmax $(runaway_tmax) --heater-power 0 --hold-time $(hold_time) --hold-dt-frac $(hold_dt_frac) --hold-dt-max $(hold_dt_max) --hold-max-rise $(hold_max_rise) --max-wall-seconds $(max_wall_seconds) --base-dir runs_$(tag)
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = payload_hold.tar.gz
+transfer_output_files   = work/runs_$(tag)/$(tag)_$(label)
+
+request_cpus   = 1
+request_memory = 4096M
+request_disk   = 2048M
+
+output = logs/$(tag)_$(label).out
+error  = logs/$(tag)_$(label).err
+log    = logs/$(tag)_$(label).log
+stream_output = True
+stream_error  = True
+
+on_exit_hold        = (ExitCode != 0)
+on_exit_hold_reason  = "run_transient.py reported a RETRY_WORTHY status (see CLAUDE.md) -- auto-releasing to retry, likely on a different execute node"
+periodic_release     = (NumJobStarts < 4) && ((CurrentTime - EnteredCurrentStatus) > 300)
+
+queue ratio,label,runaway_tmax,ramp_rate from ratios_hold_ramps.txt

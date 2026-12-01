@@ -17,3 +17,13 @@
 3D-slit/Bfield/condor/work/
 3D-slit/Bfield/condor/shared/
 3D-slit/Bfield/condor/logs/
+*.txt
+*.json
+*.csv
+# sweep outputs / build artifacts (runs_istar, runs_hold30, runs_hold60, ...)
+3D-slit/*/runs_*/
+3D-slit/*/condor/is-c*/
+3D-slit/*/condor/hold*_*/
+3D-slit/*/condor/payload*.tar.gz
+3D-slit/*/condor/_payload_build*/
+__pycache__/

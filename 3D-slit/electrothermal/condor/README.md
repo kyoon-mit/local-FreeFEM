@@ -200,3 +200,11 @@ Outputs land in this directory as `hold30_<label>/` (Condor keeps only the
 last path component) -- `mkdir -p ../runs_hold30 && mv hold30_*/ ../runs_hold30/`.
 For a 60 s hold, set `hold_time = 60` and `tag = hold60` in the .sub
 (~30 more steps/job).
+
+### Ramp-rate subset (`sweep_noheater_hold_ramps.sub`)
+
+40 jobs: ratios 1.065/1.075/1.165/1.175/1.265/1.275/1.365/1.375/1.465/1.475 x
+ramps 5/10/40/80 A/s, same 30 s hold and `payload_hold.tar.gz`. Queue file
+`ratios_hold_ramps.txt` (`ratio,label,runaway_tmax,ramp_rate`; labels
+`r1p065-ramp5` etc., prefixed `hold30_` by the .sub).
+`condor_submit sweep_noheater_hold_ramps.sub`; outputs land as `hold30_*-ramp*/`.

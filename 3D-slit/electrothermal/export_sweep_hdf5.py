@@ -144,6 +144,10 @@ def export(labels, base_dir: Path, out_path: Path):
             status = json.loads(status_path.read_text())
             g = hf.create_group(label)
             for k, v in status.items():
+                # status.json's `inputs` (run_transient.py, since the I* sweep)
+                # is a dict -- HDF5 attrs can't hold one, so store it as JSON.
+                if isinstance(v, (dict, list)):
+                    v = json.dumps(v)
                 g.attrs[k] = "" if v is None else v
             transient_columns = write_csv_group(g, "transient", run_dir / TRANSIENT_CSV)
             write_csv_group(g, "diagnostics", run_dir / DIAGNOSTICS_CSV)
