@@ -111,6 +111,11 @@ DEFAULT_HOLD_TIME = 1.5
 DEFAULT_HOLD_DT_FRAC = 0.0
 DEFAULT_HOLD_DT_MAX = 0.02
 DEFAULT_HOLD_MAX_RISE = 5.0
+# Ramp start current as a fraction of Ic(T0), forwarded as -rampstartfrac.
+# 0 = original ramp from 0 A. With e.g. 0.5 plus a real --ramp-dt (not the
+# 999 "collapse the below-Ic ramp" trick), the 0.5..1.0 Ic stretch is
+# actually stepped and recorded -- see the .edp's rampStartFrac comment.
+DEFAULT_RAMP_START_FRAC = 0.0
 
 
 def ts():
@@ -256,12 +261,14 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
             heater_power=DEFAULT_HEATER_POWER,
             t0=DEFAULT_T0, max_wall_seconds=DEFAULT_MAX_WALL_SECONDS,
             hold_time=DEFAULT_HOLD_TIME, hold_dt_frac=DEFAULT_HOLD_DT_FRAC,
-            hold_dt_max=DEFAULT_HOLD_DT_MAX, hold_max_rise=DEFAULT_HOLD_MAX_RISE):
+            hold_dt_max=DEFAULT_HOLD_DT_MAX, hold_max_rise=DEFAULT_HOLD_MAX_RISE,
+            ramp_start_frac=DEFAULT_RAMP_START_FRAC):
     meta = {"t0": t0, "ratio": ratio, "ramp_rate": ramp_rate,
             "heater_power": heater_power, "runaway_tmax": runaway_tmax,
             "settle_tmax_max": settle_tmax_max, "hold_time": hold_time,
             "hold_dt_frac": hold_dt_frac, "hold_dt_max": hold_dt_max,
-            "hold_max_rise": hold_max_rise}
+            "hold_max_rise": hold_max_rise, "ramp_start_frac": ramp_start_frac,
+            "ramp_dt": ramp_dt}
 
     def fin(*a, **k):
         return finalize(*a, meta=meta, **k)
@@ -326,7 +333,8 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
                                             "-holdtime", str(hold_time),
                                             "-holddtfrac", str(hold_dt_frac),
                                             "-holddtmax", str(hold_dt_max),
-                                            "-holdmaxrise", str(hold_max_rise)],
+                                            "-holdmaxrise", str(hold_max_rise),
+                                            "-rampstartfrac", str(ramp_start_frac)],
                               log_fh, freefem_bin)
             # NOTE: n_steps counts FreeFEM invocations, not physical timesteps,
             # once steps_per_invocation > 1 -- each invocation now advances up
@@ -541,6 +549,10 @@ def main():
     p.add_argument("--hold-max-rise", type=float, default=DEFAULT_HOLD_MAX_RISE,
                    help=f"Hold steps moving Tmax more than this (K) are bisected "
                         f"(default: {DEFAULT_HOLD_MAX_RISE}); only with --hold-dt-frac>0.")
+    p.add_argument("--ramp-start-frac", type=float, default=DEFAULT_RAMP_START_FRAC,
+                   help=f"Start the ramp at this fraction of Ic(T0) instead of 0 A "
+                        f"(default: {DEFAULT_RAMP_START_FRAC}). Pair with a real "
+                        f"--ramp-dt (e.g. 0.25) to record below-Ic diagnostics.")
     args = p.parse_args()
 
     label = args.label or sanitize_label(args.ratio)
@@ -551,7 +563,8 @@ def main():
             args.ramp_dt_above_ic, args.settle_tmax_max,
             args.max_step_rise, args.max_bisections, args.max_jc_frac_change,
             args.heater_power, args.t0, args.max_wall_seconds,
-            args.hold_time, args.hold_dt_frac, args.hold_dt_max, args.hold_max_rise)
+            args.hold_time, args.hold_dt_frac, args.hold_dt_max, args.hold_max_rise,
+            args.ramp_start_frac)
     # Exit code drives Condor's on_exit_hold/periodic_release retry policy
     # (see condor/sweep.sub) -- without this, the process always exited 0
     # regardless of status, so no exit-code-based retry could ever have

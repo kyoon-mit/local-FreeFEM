@@ -100,13 +100,32 @@ real rampDtAboveIc = getARGV("-rampdt-aboveic", 0.002);
 // grow everywhere else. Not yet independently validated against a real
 // blown-up-vs-accurate comparison -- first pass, to be smoke-tested.
 real maxJcFracChange = getARGV("-maxjcfracchange", 0.05);
+// rampStartFrac (-rampstartfrac, fraction of Ic): the ramp starts at
+// I0Start=rampStartFrac*Ic at t=0 instead of at 0 A, then rises linearly
+// to I0Target (at rampRateTarget A/s when that's set). Exists so the
+// below-Ic part of the ramp can be stepped at a real rampDt (giving the
+// recorded diagnostics actual pre-Ic samples) without paying for the
+// thermally trivial 0..I0Start stretch. Default 0 = original ramp from 0 A,
+// byte-identical (old tCrossIc expression kept on that branch).
+real rampStartFrac = getARGV("-rampstartfrac", 0.0);
+real I0Start = rampStartFrac*IcRebcoActual;
+if (I0Start >= I0Target){
+  cout << "ERROR: -rampstartfrac " << rampStartFrac << " puts ramp start at or above target (ratio " << currentRatio << ")" << endl;
+  assert(false);
+}
 real Tramp = 0.5;
-if (rampRateTarget > 0.0) Tramp = I0Target/rampRateTarget;
-// tCrossIc: when I0(t)=I0Target*(tt/Tramp) first reaches IcRebcoActual.
-// For currentRatio<=1, I0(t) never reaches Ic during the ramp, so this
-// equals Tramp exactly and dtRaw below is unchanged from validated
-// behavior (tt<tCrossIc covers the whole ramp, same as tt<Tramp did).
-real tCrossIc = (currentRatio > 1.0) ? Tramp/currentRatio : Tramp;
+if (rampRateTarget > 0.0) Tramp = (I0Target-I0Start)/rampRateTarget;
+// tCrossIc: when I0(t)=I0Start+(I0Target-I0Start)*(tt/Tramp) first reaches
+// IcRebcoActual. For currentRatio<=1, I0(t) never reaches Ic during the
+// ramp, so this equals Tramp exactly and dtRaw below is unchanged from
+// validated behavior (tt<tCrossIc covers the whole ramp, same as tt<Tramp did).
+real tCrossIc = Tramp;
+if (currentRatio > 1.0){
+  if (I0Start > 0.0) tCrossIc = Tramp*(IcRebcoActual-I0Start)/(I0Target-I0Start);
+  else tCrossIc = Tramp/currentRatio;
+}
+cout << "[ramp] I0Start=" << I0Start << " I0Target=" << I0Target << " Tramp=" << Tramp
+     << " tCrossIc=" << tCrossIc << " rampDt=" << rampDt << endl;
 real tPulseStart = Tramp, tPulseDur = 0.01, tPulseEnd = tPulseStart+tPulseDur;
 // Extended post-ramp hold (long-term stability of overcurrents).
 // holdTime (-holdtime, s): hold length after tPulseEnd (default 1.5, the
@@ -136,7 +155,7 @@ cout << "[hold] holdTime=" << holdTime << " holdDtFrac=" << holdDtFrac
      << " holdDtMax=" << holdDtMax << " tEnd=" << tEnd << endl;
 
 func real I0ofT(real tt){
-  if (tt < Tramp) return I0Target*(tt/Tramp);
+  if (tt < Tramp) return I0Start + (I0Target-I0Start)*(tt/Tramp);
   return I0Target;
 }
 real[int] phaseBounds = [tCrossIc, Tramp, tPulseStart, tPulseEnd, tEnd];

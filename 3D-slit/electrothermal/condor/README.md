@@ -208,3 +208,18 @@ ramps 5/10/40/80 A/s, same 30 s hold and `payload_hold.tar.gz`. Queue file
 `ratios_hold_ramps.txt` (`ratio,label,runaway_tmax,ramp_rate`; labels
 `r1p065-ramp5` etc., prefixed `hold30_` by the .sub).
 `condor_submit sweep_noheater_hold_ramps.sub`; outputs land as `hold30_*-ramp*/`.
+
+## Below-Ic ramp sweep (`sweep_noheater_ramp05.sub`)
+
+401 ratios (`ratios_coarse.txt`: 0.700-1.500 in 0.002 steps, runaway_tmax
+900 up to 1.0 and 250 above) with the 60 s hold, 20 A/s, heater off, but the
+ramp **starts at 0.5*Ic** (`--ramp-start-frac 0.5`) and is stepped at
+`--ramp-dt 0.25` below Ic instead of collapsed (`--ramp-dt 999`), so the
+diagnostics carry real pre-Ic samples (32 rows from 0.5 Ic up to Ic). t=0 is at
+0.5*Ic: add 7.77 s to compare times with `runs_hold60`.
+```bash
+./make_payload.sh payload_ramp05.tar.gz
+mkdir -p logs && condor_submit sweep_noheater_ramp05.sub
+# when they land:
+mkdir -p ../runs_hold60s05 && mv hold60s05_*/ ../runs_hold60s05/
+```

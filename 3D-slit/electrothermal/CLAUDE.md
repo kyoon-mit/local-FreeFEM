@@ -868,3 +868,27 @@ stretched from 1.5 s to 30-60 s (long-term fate of overcurrents).
   checked with a stub binary. Rejection path forced with `-holdmaxrise 0.1`
   (ratio 1.3, same jump): dt 0.25 gave dTmax 0.198 > 0.1 -> `[bisect]` ->
   dt 0.125 accepted (dTmax 0.099), `Ok: Normal End`.
+
+## Ramp start above 0 A (`-rampstartfrac`, 2026-12-03)
+
+The surrogate model trained on the no-heater sweeps was keying on ramp timing
+rather than diagnostics: with `--ramp-dt 999` the whole below-Ic ramp is one
+step, so there is no pre-Ic diagnostic signal to learn from.
+`-rampstartfrac f` (`run_transient.py --ramp-start-frac`) starts the ramp at
+`I0Start = f*Ic(T0)` at t=0: `I0(t) = I0Start + (I0Target-I0Start)*t/Tramp`,
+`Tramp = (I0Target-I0Start)/rampRate`,
+`tCrossIc = Tramp*(Ic-I0Start)/(I0Target-I0Start)`. Pair it with a real
+`--ramp-dt` (0.25 s in `condor/sweep_noheater_ramp05.sub`). `I0Start >= I0Target`
+fails with an assert. Default 0 keeps the original expressions, so existing
+sweeps are unaffected. No checkpoint format change, because the ramp is
+recomputed from flags on every invocation. `status.json` `inputs` now also
+records `ramp_start_frac` and `ramp_dt`.
+- **Verified (stub, real ramp/dt code extracted from the .edp, FreeFEM in the
+  sweep image)**: default and explicit `-rampstartfrac 0` give identical
+  schedules (664 steps, 1 below-Ic step, tCrossIc 15.548 at ratio 1.065).
+  With 0.5 and rampDt 0.25: I0(0)=155.48, tCrossIc=7.774 for every ratio > 1,
+  32 below-Ic steps, I0(tCrossIc)=310.96 exactly. Ratio 0.7 gives Tramp=3.11 s
+  and 13 steps. Ratio 0.5 hits the assert.
+- Caveat for training: with the power-law E-J, below-Ic voltage is ~(I/Ic)^n
+  x Ec, so roughly the 0.5-0.85 Ic rows are flat (V~0, Tmax 77 K). The
+  informative pre-Ic signal is concentrated in the last ~10 rows before Ic.

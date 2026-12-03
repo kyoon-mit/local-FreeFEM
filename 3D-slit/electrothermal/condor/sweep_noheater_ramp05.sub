@@ -1,0 +1,64 @@
+# Coarse (401-ratio, 0.002 spacing) repeat of the 60 s-hold no-heater sweep
+# (runs_hold60: 20 A/s, heater off, 60 s log-dt hold), with the ramp STARTING
+# at 0.5*Ic and the 0.5..1.0 Ic stretch actually stepped (ramp_dt 0.25 s)
+# instead of collapsed into one step (--ramp-dt 999). Purpose: give the
+# surrogate model real pre-Ic diagnostic samples, so it can't just learn the
+# ramp timing.
+#
+# Ramp: I0(0) = 0.5*Ic, I0(t) = 0.5*Ic + 20 A/s * t. Every ratio > 1 crosses
+# Ic at t = 7.77 s (32 steps of 0.25 s); ratios <= 1 reach target in
+# (ratio-0.5)*Ic/20 s (0.7 -> 3.1 s, 13 steps). Above Ic the existing
+# adaptive controller (rampDtAboveIc) takes over exactly as before.
+# Cost: +13..32 steps (~0.75-1.9 h at ~3.5 min/step) on top of hold60's
+# median ~9 h/job -- the slowest hold60 ratios (~1.0-1.1) may now hit the
+# 18 h wall budget (status wall_budget_exceeded, data up to that point kept).
+#
+# NOTE: t=0 is now at 0.5*Ic, NOT 0 A -- times are not comparable 1:1 with
+# runs_hold60 (shift by 0.5*Ic/20 A/s = 7.77 s to align ramp-from-0 times).
+#
+# Ships its OWN tarball (payload_ramp05.tar.gz, via PAYLOAD), so other
+# sweeps' queued jobs are unaffected:
+#   ./make_payload.sh payload_ramp05.tar.gz
+#   mkdir -p logs && condor_submit sweep_noheater_ramp05.sub
+#
+# Outputs come back here as hold60s05_<label>/ (Condor keeps the last path
+# component) -- move them into ../runs_hold60s05/ when they land.
+
+universe        = container
+container_image = docker://ghcr.io/rosepowers29/local-freefem-electrothermal@sha256:8b39db74c15d90180fb623cda03211d434ce619cd3786c3abbd37de930aed37c
+requirements = (Arch == "X86_64") && (GLIDEIN_ResourceName =!= "MTState-Tempest-CE1") && (GLIDEIN_ResourceName =!= "IU-Jetstream2-Backfill")
+
+executable      = condor_run_ratio.sh
+environment     = "PAYLOAD=payload_ramp05.tar.gz"
+
+ramp_start_frac  = 0.5
+ramp_dt          = 0.25
+hold_time        = 60
+hold_dt_frac     = 0.05
+hold_dt_max      = 1.0
+hold_max_rise    = 5.0
+tag              = hold60s05
+max_wall_seconds = 64800
+
+arguments       = $(ratio) $(tag)_$(label) --ramp-rate 20 --ramp-dt $(ramp_dt) --ramp-start-frac $(ramp_start_frac) --runaway-tmax $(runaway_tmax) --heater-power 0 --hold-time $(hold_time) --hold-dt-frac $(hold_dt_frac) --hold-dt-max $(hold_dt_max) --hold-max-rise $(hold_max_rise) --max-wall-seconds $(max_wall_seconds) --base-dir runs_$(tag)
+
+should_transfer_files   = YES
+when_to_transfer_output = ON_EXIT
+transfer_input_files    = payload_ramp05.tar.gz
+transfer_output_files   = work/runs_$(tag)/$(tag)_$(label)
+
+request_cpus   = 1
+request_memory = 4096M
+request_disk   = 2048M
+
+output = logs/$(tag)_$(label).out
+error  = logs/$(tag)_$(label).err
+log    = logs/$(tag)_$(label).log
+stream_output = True
+stream_error  = True
+
+on_exit_hold        = (ExitCode != 0)
+on_exit_hold_reason  = "run_transient.py reported a RETRY_WORTHY status (see CLAUDE.md) -- auto-releasing to retry, likely on a different execute node"
+periodic_release     = (NumJobStarts < 4) && ((CurrentTime - EnteredCurrentStatus) > 300)
+
+queue ratio,label,runaway_tmax from ratios_coarse.txt
