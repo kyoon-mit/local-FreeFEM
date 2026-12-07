@@ -892,3 +892,9 @@ records `ramp_start_frac` and `ramp_dt`.
 - Caveat for training: with the power-law E-J, below-Ic voltage is ~(I/Ic)^n
   x Ec, so roughly the 0.5-0.85 Ic rows are flat (V~0, Tmax 77 K). The
   informative pre-Ic signal is concentrated in the last ~10 rows before Ic.
+- **Verified (real FreeFEM, full mesh, `payload_ramp05.tar.gz` through
+  `run_transient.py`, Docker amd64 emulation)**: ratio 1.065, init + 2 steps.
+  `[ramp] I0Start=155.48 Tramp=8.78462 tCrossIc=7.774 rampDt=0.25`,
+  `tEnd=68.79`. Rows t=0.25/0.5 have I0 160.48/165.48 and Tmax 77.
+  V_CL_minus is 2.0e-9 and then 3.1e-9, nonzero and growing as the power law
+  predicts. `Ok: Normal End`. `inputs` records `ramp_start_frac`/`ramp_dt`.

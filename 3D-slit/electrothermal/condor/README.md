@@ -223,3 +223,16 @@ mkdir -p logs && condor_submit sweep_noheater_ramp05.sub
 # when they land:
 mkdir -p ../runs_hold60s05 && mv hold60s05_*/ ../runs_hold60s05/
 ```
+
+### Ramp-rate subset with pre-Ic ramp (`sweep_noheater_hold_ramps_s05.sub`)
+
+Same 40 jobs as `sweep_noheater_hold_ramps.sub` (10 ratios x 5/10/40/80 A/s,
+30 s hold), with `--ramp-start-frac 0.5` and a per-job `ramp_dt = 5 A / ramp_rate`
+(1.0 / 0.5 / 0.125 / 0.0625 s), so every job records the same 32 below-Ic rows
+at the same currents. Queue file `ratios_hold_ramps_s05.txt`
+(`ratio,label,runaway_tmax,ramp_rate,ramp_dt`). Uses `payload_ramp05.tar.gz`.
+```bash
+mkdir -p logs && condor_submit sweep_noheater_hold_ramps_s05.sub
+# when they land:
+mkdir -p ../runs_hold30s05 && mv hold30s05_*/ ../runs_hold30s05/
+```
