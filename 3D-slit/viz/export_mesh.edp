@@ -1,0 +1,5 @@
+// Write the 3D-slit tape mesh (shared/hts_mesh_module_3d_slit.idp, unchanged)
+// to a medit .mesh file for plotting. Run from 3D-slit/viz.
+include "../shared/hts_mesh_module_3d_slit.idp"
+savemesh(Th3, "slit_tape.mesh");
+cout << "nv=" << Th3.nv << " nt=" << Th3.nt << endl;
