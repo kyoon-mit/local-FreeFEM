@@ -116,6 +116,8 @@ DEFAULT_HOLD_MAX_RISE = 5.0
 # 999 "collapse the below-Ic ramp" trick), the 0.5..1.0 Ic stretch is
 # actually stepped and recorded -- see the .edp's rampStartFrac comment.
 DEFAULT_RAMP_START_FRAC = 0.0
+# Multiplies the step script's fixed pulse/hold dt (forwarded as -dtscale); 1 = original.
+DEFAULT_DT_SCALE = 1.0
 
 
 def ts():
@@ -262,13 +264,13 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
             t0=DEFAULT_T0, max_wall_seconds=DEFAULT_MAX_WALL_SECONDS,
             hold_time=DEFAULT_HOLD_TIME, hold_dt_frac=DEFAULT_HOLD_DT_FRAC,
             hold_dt_max=DEFAULT_HOLD_DT_MAX, hold_max_rise=DEFAULT_HOLD_MAX_RISE,
-            ramp_start_frac=DEFAULT_RAMP_START_FRAC):
+            ramp_start_frac=DEFAULT_RAMP_START_FRAC, dt_scale=DEFAULT_DT_SCALE):
     meta = {"t0": t0, "ratio": ratio, "ramp_rate": ramp_rate,
             "heater_power": heater_power, "runaway_tmax": runaway_tmax,
             "settle_tmax_max": settle_tmax_max, "hold_time": hold_time,
             "hold_dt_frac": hold_dt_frac, "hold_dt_max": hold_dt_max,
             "hold_max_rise": hold_max_rise, "ramp_start_frac": ramp_start_frac,
-            "ramp_dt": ramp_dt}
+            "ramp_dt": ramp_dt, "dt_scale": dt_scale}
 
     def fin(*a, **k):
         return finalize(*a, meta=meta, **k)
@@ -334,7 +336,8 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
                                             "-holddtfrac", str(hold_dt_frac),
                                             "-holddtmax", str(hold_dt_max),
                                             "-holdmaxrise", str(hold_max_rise),
-                                            "-rampstartfrac", str(ramp_start_frac)],
+                                            "-rampstartfrac", str(ramp_start_frac),
+                                            "-dtscale", str(dt_scale)],
                               log_fh, freefem_bin)
             # NOTE: n_steps counts FreeFEM invocations, not physical timesteps,
             # once steps_per_invocation > 1 -- each invocation now advances up
@@ -544,6 +547,9 @@ def main():
                    help=f"Hold dt = this x time since ramp end, past the first 0.2 s "
                         f"(default: {DEFAULT_HOLD_DT_FRAC} = fixed 0.02 s, original "
                         f"behavior). >0 also enables the hold accuracy controller.")
+    p.add_argument("--dt-scale", type=float, default=DEFAULT_DT_SCALE,
+                   help=f"Multiply the fixed pulse/hold step sizes (0.002/0.01/0.02 s) by this "
+                        f"(default: {DEFAULT_DT_SCALE}); for time-step convergence checks.")
     p.add_argument("--hold-dt-max", type=float, default=DEFAULT_HOLD_DT_MAX,
                    help=f"Cap on the growing hold dt in s (default: {DEFAULT_HOLD_DT_MAX}).")
     p.add_argument("--hold-max-rise", type=float, default=DEFAULT_HOLD_MAX_RISE,
@@ -564,7 +570,7 @@ def main():
             args.max_step_rise, args.max_bisections, args.max_jc_frac_change,
             args.heater_power, args.t0, args.max_wall_seconds,
             args.hold_time, args.hold_dt_frac, args.hold_dt_max, args.hold_max_rise,
-            args.ramp_start_frac)
+            args.ramp_start_frac, args.dt_scale)
     # Exit code drives Condor's on_exit_hold/periodic_release retry policy
     # (see condor/sweep.sub) -- without this, the process always exited 0
     # regardless of status, so no exit-code-based retry could ever have

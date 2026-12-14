@@ -145,6 +145,9 @@ real tPulseStart = Tramp, tPulseDur = 0.01, tPulseEnd = tPulseStart+tPulseDur;
 real holdTime = getARGV("-holdtime", 1.5);
 real holdDtFrac = getARGV("-holddtfrac", 0.0);
 real holdDtMax = getARGV("-holddtmax", 0.02);
+// dtScale (-dtscale): multiplies the fixed pulse/hold step sizes (0.002, 0.01, 0.02 s) for
+// time-step convergence checks. Default 1 keeps the original schedule.
+real dtScale = getARGV("-dtscale", 1.0);
 // holdMaxRise (-holdmaxrise, K): hold steps are also bisected if Tmax
 // moves more than this in one step -- the Jc-swing check is blind above
 // Tc (JcT floors at 1 there), so this is the guard for a hot spot above Tc.
@@ -162,14 +165,14 @@ real[int] phaseBounds = [tCrossIc, Tramp, tPulseStart, tPulseEnd, tEnd];
 func real dtRaw(real tt){
   if (tt < tCrossIc) return rampDt;
   if (tt < Tramp) return rampDtAboveIc;
-  if (tt < tPulseEnd) return 0.002;
+  if (tt < tPulseEnd) return 0.002*dtScale;
   if (tt > tPulseEnd + 0.2){
-    if (holdDtFrac <= 0.0) return 0.02;
-    real dh = min(holdDtMax, max(0.02, holdDtFrac*(tt-tPulseEnd)));
+    if (holdDtFrac <= 0.0) return 0.02*dtScale;
+    real dh = min(holdDtMax, max(0.02*dtScale, holdDtFrac*(tt-tPulseEnd)));
     if (holdDtNext > 0.0) dh = min(dh, holdDtNext);
     return dh;
   }
-  return 0.01;
+  return 0.01*dtScale;
 }
 func real dtCapped(real tt){
   real d = dtRaw(tt);
