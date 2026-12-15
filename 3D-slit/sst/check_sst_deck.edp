@@ -1,0 +1,51 @@
+// check_sst_deck.edp -- static checks of the SST deck, no time stepping.
+// Region volumes vs layer geometry, Ic(T), and the E-I curve at uniform T.
+// Run from 3D-slit/sst/:  FreeFem++ -nw check_sst_deck.edp [-tzero 77]
+include "sst_mesh.idp"
+include "sst_materials.idp"
+include "getARGV.idp"
+real tZero = getARGV("-tzero", 77.0);
+
+cout << "[mesh] nv=" << Th3.nv << " nt=" << Th3.nt << endl;
+real[int] volExp(7);
+volExp[1] = Lx*(width*yB7 - coreWidth*(yB6-yB1));
+volExp[2] = Lx*coreWidth*tAgB;
+volExp[3] = Lx*coreWidth*tSub;
+volExp[4] = Lx*coreWidth*tBuf;
+volExp[5] = Lx*coreWidth*tSc;
+volExp[6] = Lx*coreWidth*tAgT;
+real volTot = 0.0;
+for (int r=1;r<=6;r++){
+  real v = int3d(Th3, r)(1.0);
+  volTot += v;
+  cout << "[region " << r << "] vol=" << v << " expected=" << volExp[r]
+       << " relErr=" << abs(v-volExp[r])/volExp[r] << endl;
+  assert(abs(v-volExp[r]) <= 1e-6*volExp[r]);
+}
+cout << "[mesh] total thickness=" << yB7*1e6 << " um, width=" << width*1e3 << " mm" << endl;
+assert(abs(volTot-Lx*width*yB7) <= 1e-6*Lx*width*yB7);
+
+cout << "[Ic] Ic(T) = sstJc(T)*tSc*coreWidth" << endl;
+real[int] Tlist = [4.2, 12.49, 20, 30, 40, 50, 65, 77, 85, 90, 92.49, 93.5, 95.02, 100];
+for (int i=0;i<Tlist.n;i++)
+  cout << "  T=" << Tlist[i] << " Ic=" << sstJc(Tlist[i])*tSc*coreWidth << " A  n=" << sstN(Tlist[i]) << endl;
+
+// E-I at uniform T with the same parallel-layer sum the step script uses
+real Ic0 = sstJc(tZero)*tSc*coreWidth;
+real shellA = width*yB7 - coreWidth*(yB6-yB1);
+func real Itot(real E, real T){
+  return shellA*(E/rhoCu(T)) + (tAgB+tAgT)*coreWidth*(E/rhoAg(T))
+       + tSub*coreWidth*(E/rhoHast(T)) + tSc*coreWidth*sstSigma(E,T)*E;
+}
+cout << "[E-I] T=" << tZero << " Ic=" << Ic0 << " A (E0=" << E0 << " V/m)" << endl;
+real[int] ratios = [0.5, 0.8, 0.9, 1.0, 1.1, 1.3];
+for (int j=0;j<ratios.n;j++){
+  real It = ratios[j]*Ic0;
+  real lo=log(1e-30), hi=log(1e3);
+  for (int it=0;it<200;it++){ real m=0.5*(lo+hi); if (Itot(exp(m),tZero)<It) lo=m; else hi=m; }
+  real E = exp(0.5*(lo+hi));
+  real Isc = tSc*coreWidth*sstSigma(E,tZero)*E;
+  cout << "  I/Ic=" << ratios[j] << " E=" << E << " V/m  V(20cm)=" << E*Lx
+       << " V  REBCO share=" << Isc/It << endl;
+}
+cout << "CHECK OK" << endl;

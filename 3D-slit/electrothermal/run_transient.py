@@ -31,6 +31,14 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 INIT_SCRIPT = "init_3d_slit_transient_checkpoint.edp"
 STEP_SCRIPT = "step_3d_slit_transient_diag.edp"
+# --deck: which FreeFEM deck to drive. Each entry is (working directory,
+# init script, step script); both decks write the same checkpoint/CSV names,
+# and run directories live under the deck's own directory. "sst" is the
+# 4 mm SST tape without a slit (../sst/README.md).
+DECKS = {
+    "slit": (SCRIPT_DIR, INIT_SCRIPT, STEP_SCRIPT),
+    "sst": (SCRIPT_DIR.parent / "sst", "init_sst_checkpoint.edp", "step_sst_transient.edp"),
+}
 TRANSIENT_CSV = "transient_3d_slit.csv"
 
 # Same set analyze_sweep_hdf5.py already uses to exclude a run's physics
@@ -155,7 +163,7 @@ def reinit_run_dir(run_dir: Path, force: bool):
     run_dir.mkdir(parents=True, exist_ok=True)
 
 
-def run_freefem(script_name, extra_args, log_fh, freefem_bin=None):
+def run_freefem(script_name, extra_args, log_fh, freefem_bin=None, work_dir=SCRIPT_DIR):
     exe = freefem_binary(freefem_bin)
     cmd = [exe, "-nw", script_name] + extra_args
     header = f"{ts()} $ {' '.join(cmd)}\n"
@@ -165,7 +173,7 @@ def run_freefem(script_name, extra_args, log_fh, freefem_bin=None):
     # Stream output live (mesh build + a single timestep solve costs minutes
     # here, not seconds) instead of buffering it all until the process exits
     # -- a silent multi-minute wait is indistinguishable from a real hang.
-    proc = subprocess.Popen(cmd, cwd=SCRIPT_DIR, stdout=subprocess.PIPE,
+    proc = subprocess.Popen(cmd, cwd=work_dir, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, bufsize=1)
     for line in proc.stdout:
         print(line, end="", flush=True)
@@ -264,8 +272,11 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
             t0=DEFAULT_T0, max_wall_seconds=DEFAULT_MAX_WALL_SECONDS,
             hold_time=DEFAULT_HOLD_TIME, hold_dt_frac=DEFAULT_HOLD_DT_FRAC,
             hold_dt_max=DEFAULT_HOLD_DT_MAX, hold_max_rise=DEFAULT_HOLD_MAX_RISE,
-            ramp_start_frac=DEFAULT_RAMP_START_FRAC, dt_scale=DEFAULT_DT_SCALE):
-    meta = {"t0": t0, "ratio": ratio, "ramp_rate": ramp_rate,
+            ramp_start_frac=DEFAULT_RAMP_START_FRAC, dt_scale=DEFAULT_DT_SCALE,
+            deck="slit", heater_args=None):
+    work_dir, init_script, step_script = DECKS[deck]
+    heater_args = heater_args or {}
+    meta = {"deck": deck, **heater_args, "t0": t0, "ratio": ratio, "ramp_rate": ramp_rate,
             "heater_power": heater_power, "runaway_tmax": runaway_tmax,
             "settle_tmax_max": settle_tmax_max, "hold_time": hold_time,
             "hold_dt_frac": hold_dt_frac, "hold_dt_max": hold_dt_max,
@@ -275,7 +286,7 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
     def fin(*a, **k):
         return finalize(*a, meta=meta, **k)
 
-    run_dir = SCRIPT_DIR / base_dir / label
+    run_dir = work_dir / base_dir / label
     # Forward slashes: this is a string handed to FreeFEM's ofstream/ifstream,
     # not a Python path, and this repo's target machine is Linux/remote.
     out_prefix = f"{base_dir}/{label}/"
@@ -307,8 +318,8 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
                       f"ratio={ratio} label={label}\n")
 
         if not resume:
-            rc = run_freefem(INIT_SCRIPT, ["-outprefix", out_prefix, "-tzero", str(t0)],
-                             log_fh, freefem_bin)
+            rc = run_freefem(init_script, ["-outprefix", out_prefix, "-tzero", str(t0)],
+                             log_fh, freefem_bin, work_dir)
             if rc != 0:
                 return fin(status_path, log_fh, label, ratio, "init_failed",
                                  None, 0, start_time)
@@ -322,7 +333,7 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
                 return fin(status_path, log_fh, label, ratio, "wall_budget_exceeded",
                            row, n_steps, start_time)
 
-            rc = run_freefem(STEP_SCRIPT, ["-ratio", str(ratio), "-outprefix", out_prefix,
+            rc = run_freefem(step_script, ["-ratio", str(ratio), "-outprefix", out_prefix,
                                             "-steps-per-invocation", str(steps_per_invocation),
                                             "-ramprate", str(ramp_rate), "-rampdt", str(ramp_dt),
                                             "-rampdt-aboveic", str(ramp_dt_above_ic),
@@ -337,8 +348,10 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
                                             "-holddtmax", str(hold_dt_max),
                                             "-holdmaxrise", str(hold_max_rise),
                                             "-rampstartfrac", str(ramp_start_frac),
-                                            "-dtscale", str(dt_scale)],
-                              log_fh, freefem_bin)
+                                            "-dtscale", str(dt_scale)]
+                                           + [a for k, v in heater_args.items()
+                                              for a in ("-" + k, str(v))],
+                              log_fh, freefem_bin, work_dir)
             # NOTE: n_steps counts FreeFEM invocations, not physical timesteps,
             # once steps_per_invocation > 1 -- each invocation now advances up
             # to `steps_per_invocation` real timesteps internally (see
@@ -525,8 +538,23 @@ def main():
                         f"change in JcT(Tmax) allowed per step before halving dt instead "
                         f"of accepting it (default: {DEFAULT_MAX_JC_FRAC_CHANGE}). See "
                         f"CLAUDE.md's adaptive-bisection section.")
-    p.add_argument("--heater-power", type=float, default=DEFAULT_HEATER_POWER,
-                   help=f"Heater pulse power in W (default: {DEFAULT_HEATER_POWER}). 0 "
+    p.add_argument("--deck", choices=sorted(DECKS), default="slit",
+                   help="FreeFEM deck: 'slit' (3D-slit electrothermal, default) or "
+                        "'sst' (4 mm SST tape, no slit, ../sst/). Run directories go "
+                        "under the deck's own directory.")
+    p.add_argument("--heater-t", type=float, default=None,
+                   help="sst deck only: heater pulse start time in s (default: ramp end)")
+    p.add_argument("--heater-dur", type=float, default=None,
+                   help="sst deck only: heater pulse length in s (default: 0.01)")
+    p.add_argument("--heater-x", type=float, default=None,
+                   help="sst deck only: heater centre x in m (default: Lx/2)")
+    p.add_argument("--heater-z", type=float, default=None,
+                   help="sst deck only: heater centre z in m (default: width/2)")
+    p.add_argument("--heater-size", type=float, default=None,
+                   help="sst deck only: heater square side in m (default: 2e-3)")
+    p.add_argument("--heater-power", type=float, default=None,
+                   help=f"Heater pulse power in W (default: {DEFAULT_HEATER_POWER} for "
+                        f"--deck slit, 0 for --deck sst). 0 "
                         f"disables the heater pulse entirely -- a pure-ramp run with no "
                         f"localized perturbation at all. See CLAUDE.md.")
     p.add_argument("--t0", type=float, default=DEFAULT_T0,
@@ -562,6 +590,14 @@ def main():
     args = p.parse_args()
 
     label = args.label or sanitize_label(args.ratio)
+    if args.heater_power is None:
+        args.heater_power = 0.0 if args.deck == "sst" else DEFAULT_HEATER_POWER
+    heater_flags = {"heatert": args.heater_t, "heaterdur": args.heater_dur,
+                    "heaterx": args.heater_x, "heaterz": args.heater_z,
+                    "heatersize": args.heater_size}
+    heater_args = {k: v for k, v in heater_flags.items() if v is not None}
+    if heater_args and args.deck != "sst":
+        p.error("--heater-t/--heater-dur/--heater-x/--heater-z/--heater-size need --deck sst")
     summary = run_one(args.ratio, label, args.base_dir, args.runaway_tmax, args.deviation_eps,
             args.recover_eps, args.recover_hold_time, args.max_steps, args.force,
             args.freefem_bin, args.trend_window, args.trend_eps, args.resume,
@@ -570,7 +606,7 @@ def main():
             args.max_step_rise, args.max_bisections, args.max_jc_frac_change,
             args.heater_power, args.t0, args.max_wall_seconds,
             args.hold_time, args.hold_dt_frac, args.hold_dt_max, args.hold_max_rise,
-            args.ramp_start_frac, args.dt_scale)
+            args.ramp_start_frac, args.dt_scale, args.deck, heater_args)
     # Exit code drives Condor's on_exit_hold/periodic_release retry policy
     # (see condor/sweep.sub) -- without this, the process always exited 0
     # regardless of status, so no exit-code-based retry could ever have

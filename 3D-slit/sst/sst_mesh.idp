@@ -1,0 +1,76 @@
+// ============================================================
+// sst_mesh.idp
+// 3D mesh of a 4 mm Shanghai Superconductor (SST) REBCO tape, NO slit.
+// Same region numbering as the 3D-slit shell model, minus region 7:
+//   1 = Cu shell (top, bottom, both side walls)
+//   2 = Ag bottom   3 = Hastelloy   4 = buffer   5 = REBCO   6 = Ag top
+//
+// Layer thicknesses (all measured, except the buffer):
+//   width 4 mm, Hastelloy 30 um      -- Lee et al. 2026, IEEE TAS 36 4606908
+//                                       (LBC6 procurement spec)
+//   Cu 4.08 um per side, Ag 1.96 um, REBCO 2.26 um
+//                                    -- Xu et al. 2026, SuST 39 075004, Table 1
+//                                       (SEM cross sections, average of 7 spools)
+//   buffer 0.2 um                    -- NOT MEASURED for SST; same value as the
+//                                       3D-slit model. Electrically excluded.
+// Laser-slit SST edges carry no Ag (Bradford et al. 2024, IOP CS MSE 1302
+// 012011, Fig. 2), so Ag is top/bottom only and the side walls are Cu.
+//
+// xSlitStart/xSlitEnd/zSlitCenter are NOT a slit here: they only set the
+// voltage-tap/RTD span for ../shared/diagnostics_3d_slit.idp, kept equal
+// to the 3D-slit values so tap positions match the older datasets.
+// ============================================================
+
+load "msh3"
+
+real Lx    = 0.20;
+real tCuB  = 4.08e-6, tAgB = 1.96e-6, tSub = 30e-6, tBuf = 0.2e-6,
+     tSc   = 2.26e-6, tAgT = 1.96e-6, tCuT = 4.08e-6;
+real yB0=0, yB1=yB0+tCuB, yB2=yB1+tAgB, yB3=yB2+tSub, yB4=yB3+tBuf,
+     yB5=yB4+tSc, yB6=yB5+tAgT, yB7=yB6+tCuT;
+
+real width   = 0.004;
+real tSideCu = 4.08e-6;
+real zB0 = 0, zB1 = tSideCu, zB2 = width - tSideCu, zB3 = width;
+real coreWidth = zB2 - zB1;
+
+real xSlitStart = 0.010, xSlitEnd = 0.190;
+real zSlitCenter = width/2;
+
+int nx = 100;
+int nCuB=2, nAgB=1, nSub=4, nBuf=1, nSc=2, nAgT=1, nCuT=2;
+int ny = nCuB+nAgB+nSub+nBuf+nSc+nAgT+nCuT;
+int nzShell=2, nzCore=12;
+int nz = 2*nzShell + nzCore;
+
+func real yphys(real s){
+  real fCuB=nCuB*1.0/ny, fAgB=nAgB*1.0/ny, fSub=nSub*1.0/ny, fBuf=nBuf*1.0/ny,
+       fSc=nSc*1.0/ny, fAgT=nAgT*1.0/ny, fCuT=nCuT*1.0/ny;
+  real c0=0, c1=c0+fCuB, c2=c1+fAgB, c3=c2+fSub, c4=c3+fBuf, c5=c4+fSc, c6=c5+fAgT, c7=c6+fCuT;
+  if (s<=c1) return yB0 + (yB1-yB0)*(s-c0)/(c1-c0);
+  if (s<=c2) return yB1 + (yB2-yB1)*(s-c1)/(c2-c1);
+  if (s<=c3) return yB2 + (yB3-yB2)*(s-c2)/(c3-c2);
+  if (s<=c4) return yB3 + (yB4-yB3)*(s-c3)/(c4-c3);
+  if (s<=c5) return yB4 + (yB5-yB4)*(s-c4)/(c5-c4);
+  if (s<=c6) return yB5 + (yB6-yB5)*(s-c5)/(c6-c5);
+  return yB6 + (yB7-yB6)*(s-c6)/(c7-c6);
+}
+
+func real zphys(real s){
+  real fSh=nzShell*1.0/nz, fCo=nzCore*1.0/nz;
+  real c0=0, c1=c0+fSh, c2=c1+fCo, c3=c2+fSh;
+  if (s<=c1) return zB0 + (zB1-zB0)*(s-c0)/(c1-c0);
+  if (s<=c2) return zB1 + (zB2-zB1)*(s-c1)/(c2-c1);
+  return zB2 + (zB3-zB2)*(s-c2)/(c3-c2);
+}
+
+mesh3 Th3 = cube(nx, ny, nz, [Lx*x, yphys(y), zphys(z)]);
+
+fespace Ph3region(Th3, P0);
+Ph3region region0 = (y<=yB1 || y>yB6 || z<=zB1 || z>=zB2)*1
+                  + (y>yB1 && y<=yB2 && z>zB1 && z<zB2)*2
+                  + (y>yB2 && y<=yB3 && z>zB1 && z<zB2)*3
+                  + (y>yB3 && y<=yB4 && z>zB1 && z<zB2)*4
+                  + (y>yB4 && y<=yB5 && z>zB1 && z<zB2)*5
+                  + (y>yB5 && y<=yB6 && z>zB1 && z<zB2)*6;
+Th3 = change(Th3, fregion=region0(x,y,z));

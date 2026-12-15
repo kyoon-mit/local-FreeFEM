@@ -10,6 +10,8 @@ its scripts.
 ├── shared/           idp/data/plotting code used by BOTH workflows
 ├── Bfield/           canonical B-field workflow — see Bfield/CLAUDE.md
 ├── electrothermal/   canonical + reference electrothermal scripts — see electrothermal/CLAUDE.md
+├── sst/              4 mm SST tape, NO slit, measured layers + Jc(T) — see sst/README.md
+                      (driven by electrothermal/run_transient.py --deck sst)
 └── archive/          stale scripts, a pre-split checkpoint/CSV, old images
 ```
 

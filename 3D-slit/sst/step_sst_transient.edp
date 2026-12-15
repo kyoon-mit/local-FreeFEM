@@ -1,0 +1,353 @@
+// ============================================================
+// step_sst_transient.edp
+// Transient electrothermal run of the 4 mm SST tape (sst_mesh.idp), no slit.
+// Run from 3D-slit/sst/ (paths to ../shared and data/ are relative).
+//
+// Same flags, time-step schedule, bisection guards, checkpoint and CSV
+// formats as ../electrothermal/step_3d_slit_transient_diag.edp, so
+// ../electrothermal/run_transient.py --deck sst drives it unchanged.
+// Differences from the 3D-slit script:
+//   - geometry and Jc(T), n(T): see sst_mesh.idp / sst_materials.idp
+//   - no slit, so no left/right current split. fracLeft is written as 0.5,
+//     V1_* and V2_* are equal; RTD1_*/RTD2_* still differ if the heater is
+//     off-centre in z.
+//   - electrical model per x-slice: one E for the whole cross section
+//     (equipotential slice), current summed over nStrip strips across the
+//     width, each strip with its own layer temperatures. Joule heat uses
+//     that E with the local element temperature, as before.
+//   - heater: position, size, start time and length are flags
+//     (-heaterx -heaterz -heatersize -heatert -heaterdur). -heatert < 0
+//     (default) fires at ramp end, i.e. the old timing.
+//     -heaterpower default is 0 here (no heater).
+// ============================================================
+
+real tInvocationStart = clock();
+real tMeshStart = clock();
+include "sst_mesh.idp"
+real tMeshDone = clock();
+include "sst_materials.idp"
+real tMaterialsDone = clock();
+include "getARGV.idp"
+
+real currentRatio = getARGV("-ratio", 0.7);
+string outPrefix  = getARGV("-outprefix", "");
+cout << "[profile] meshBuild=" << (tMeshDone-tMeshStart) << "s materialsLoad="
+     << (tMaterialsDone-tMeshDone) << "s" << endl;
+
+real tZero = getARGV("-tzero", 77.0);
+real Tcold = tZero;
+if (tZero < TIcwMin) cout << "[warn] -tzero " << tZero << " K is below the measured Jc(T) range ("
+                          << TIcwMin << " K); Jc is clamped there" << endl;
+real IcRebcoActual = sstJc(Tcold)*tSc*coreWidth;
+cout << "[tzero] Tcold=" << Tcold << " IcRebcoActual=" << IcRebcoActual << endl;
+real I0Target = currentRatio * IcRebcoActual;
+
+real shellAreaFull = width*yB7 - coreWidth*(yB6-yB1);
+
+real heaterPower = getARGV("-heaterpower", 0.0);
+real heaterX = getARGV("-heaterx", Lx/2);
+real heaterZ = getARGV("-heaterz", width/2);
+real heaterSize = getARGV("-heatersize", 2e-3);
+real heaterT = getARGV("-heatert", -1.0);
+real heaterDur = getARGV("-heaterdur", 0.01);
+real xHeatLo = heaterX-heaterSize/2, xHeatHi = heaterX+heaterSize/2;
+real zHeatLo = heaterZ-heaterSize/2, zHeatHi = heaterZ+heaterSize/2;
+real qHeater = heaterPower/(heaterSize*heaterSize);
+
+real rampRateTarget = getARGV("-ramprate", 0.0);
+real rampDt = getARGV("-rampdt", 0.05);
+real rampDtAboveIc = getARGV("-rampdt-aboveic", 0.002);
+real maxJcFracChange = getARGV("-maxjcfracchange", 0.05);
+real rampStartFrac = getARGV("-rampstartfrac", 0.0);
+real I0Start = rampStartFrac*IcRebcoActual;
+if (I0Start >= I0Target){
+  cout << "ERROR: -rampstartfrac " << rampStartFrac << " puts ramp start at or above target (ratio " << currentRatio << ")" << endl;
+  assert(false);
+}
+real Tramp = 0.5;
+if (rampRateTarget > 0.0) Tramp = (I0Target-I0Start)/rampRateTarget;
+real tCrossIc = Tramp;
+if (currentRatio > 1.0){
+  if (I0Start > 0.0) tCrossIc = Tramp*(IcRebcoActual-I0Start)/(I0Target-I0Start);
+  else tCrossIc = Tramp/currentRatio;
+}
+real tPulseStart = Tramp;
+if (heaterT >= 0.0) tPulseStart = heaterT;
+real tPulseEnd = tPulseStart + heaterDur;
+// hold reference: the later of ramp end and pulse end
+real tHoldRef = max(Tramp, tPulseEnd);
+cout << "[ramp] I0Start=" << I0Start << " I0Target=" << I0Target << " Tramp=" << Tramp
+     << " tCrossIc=" << tCrossIc << " rampDt=" << rampDt << endl;
+cout << "[heater] P=" << heaterPower << "W x=" << heaterX << " z=" << heaterZ
+     << " size=" << heaterSize << " tStart=" << tPulseStart << " tEnd=" << tPulseEnd << endl;
+
+real holdTime = getARGV("-holdtime", 1.5);
+real holdDtFrac = getARGV("-holddtfrac", 0.0);
+real holdDtMax = getARGV("-holddtmax", 0.02);
+real dtScale = getARGV("-dtscale", 1.0);
+real holdMaxRise = getARGV("-holdmaxrise", 5.0);
+// dt between ramp end and a later heater pulse
+real preDt = getARGV("-predt", 0.02);
+real holdDtNext = -1.0;
+real tEnd = tHoldRef + holdTime;
+cout << "[hold] holdTime=" << holdTime << " holdDtFrac=" << holdDtFrac
+     << " holdDtMax=" << holdDtMax << " tEnd=" << tEnd << endl;
+
+func real I0ofT(real tt){
+  if (tt < Tramp) return I0Start + (I0Target-I0Start)*(tt/Tramp);
+  return I0Target;
+}
+real[int] phaseBounds = [tCrossIc, Tramp, tPulseStart, tPulseEnd, tPulseEnd+0.2, tEnd];
+int nPhase = phaseBounds.n;
+func real dtRaw(real tt){
+  if (tt >= tPulseStart-1e-12 && tt < tPulseEnd) return 0.002*dtScale;
+  if (tt >= tPulseEnd && tt < tPulseEnd+0.2) return 0.01*dtScale;
+  if (tt < tCrossIc) return rampDt;
+  if (tt < Tramp) return rampDtAboveIc;
+  if (tt < tPulseStart) return preDt;
+  if (holdDtFrac <= 0.0) return 0.02*dtScale;
+  real dh = min(holdDtMax, max(0.02*dtScale, holdDtFrac*(tt-tHoldRef)));
+  if (holdDtNext > 0.0) dh = min(dh, holdDtNext);
+  return dh;
+}
+func real dtCapped(real tt){
+  real d = dtRaw(tt);
+  for (int i=0;i<nPhase;i++) if (tt < phaseBounds[i]-1e-9 && tt+d > phaseBounds[i]) d = phaseBounds[i]-tt;
+  return d;
+}
+
+func real kOf(int rg, real Tl){
+  if (rg==1) return kCu(Tl);
+  if (rg==2 || rg==6) return kAg(Tl);
+  if (rg==3) return kHast(Tl);
+  if (rg==4) return kBuf(Tl);
+  if (rg==5) return kSc(Tl);
+  return 1.0;
+}
+func real sourceOf(int rg, real Ef, real Tl){
+  if (rg==1) return Ef^2/rhoCu(Tl);
+  if (rg==2 || rg==6) return Ef^2/rhoAg(Tl);
+  if (rg==3) return Ef^2/rhoHast(Tl);
+  if (rg==5) return sstSigma(Ef,Tl)*Ef^2;
+  return 0.0;
+}
+func real rhoCpOf(int rg, real Tl){
+  if (rg==1) return rhomCu*cpCu(Tl);
+  if (rg==2 || rg==6) return rhomAg*cpAg(Tl);
+  if (rg==3) return rhomHast*cpHast(Tl);
+  if (rg==4) return rhomBuf*cpBuf(Tl);
+  if (rg==5) return rhomSc*cpSc(Tl);
+  return 1.0;
+}
+
+// ---- strip electrical model ----
+// Strip k spans coreWidth/nStrip of the core; it carries its own top+bottom
+// Cu, Ag, Hastelloy and REBCO. The two Cu side walls (tSideCu x yB7) are
+// added to the edge strips. Strip areas sum to the full cross section.
+int nStrip = 4;
+real stripW = coreWidth/nStrip;
+real[int] zStrip(nStrip), shellStrip(nStrip);
+for (int k=0;k<nStrip;k++){
+  zStrip[k] = zB1 + (k+0.5)*stripW;
+  shellStrip[k] = (tCuB+tCuT)*stripW;
+}
+shellStrip[0] += tSideCu*yB7;
+shellStrip[nStrip-1] += tSideCu*yB7;
+{
+  real aSum = 0.0;
+  for (int k=0;k<nStrip;k++) aSum += shellStrip[k];
+  assert(abs(aSum-shellAreaFull) <= 1e-9*shellAreaFull);
+}
+real[int] sCu(nStrip), sAgB(nStrip), sHast(nStrip), sSc(nStrip), sAgT(nStrip);
+func real ItotX(real E){
+  real s = 0.0;
+  for (int k=0;k<nStrip;k++)
+    s += shellStrip[k]*(E/rhoCu(sCu[k])) + tAgB*stripW*(E/rhoAg(sAgB[k]))
+       + tSub*stripW*(E/rhoHast(sHast[k]))
+       + tSc*stripW*sstSigma(E,sSc[k])*E + tAgT*stripW*(E/rhoAg(sAgT[k]));
+  return s;
+}
+func real solveEX(real Itarget){
+  if (Itarget <= 0.0) return 0.0;
+  real Ehi0=4.0; int guard=0;
+  while (ItotX(Ehi0) < Itarget && guard<40){ Ehi0*=2.0; guard++; }
+  real logElo=log(1e-30), logEhi=log(Ehi0);
+  for(int it=0;it<50;it++){
+    real logEmid=0.5*(logElo+logEhi);
+    if (ItotX(exp(logEmid)) < Itarget) logElo=logEmid; else logEhi=logEmid;
+  }
+  real Ef=exp(0.5*(logElo+logEhi));
+  real relErr=abs(ItotX(Ef)-Itarget)/max(Itarget,1e-30);
+  assert(relErr<=1e-3);
+  return Ef;
+}
+
+int nxs = 60;
+real[int] xSample(nxs+1), Earr(nxs+1);
+for (int i=0;i<=nxs;i++) xSample[i] = Lx*i/nxs;
+func real Efun(real xx){ return interp1(xSample, Earr, nxs+1, xx); }
+func real ElFun(real xx){ return Efun(xx); }
+func real ErFun(real xx){ return Efun(xx); }
+
+include "../shared/diagnostics_3d_slit.idp"
+real[int] diagVL(nTapsPerSide), diagVR(nTapsPerSide);
+
+fespace Vh3(Th3, P1);
+fespace Ph3(Th3, P0);
+Vh3 T, Told, w;
+Ph3 kfun, source, rhocpfun;
+
+real yCuTop=yB7-1e-9, yAgBmid=0.5*(yB1+yB2), yHastMid=0.5*(yB2+yB3), yScmid=0.5*(yB4+yB5), yAgTmid=0.5*(yB5+yB6);
+real zLeftRep = width/4, zRightRep = 3*width/4;
+
+int maxStepsThisRun = getARGV("-steps-per-invocation", 1);
+real tmaxCutoff = getARGV("-tmaxcutoff", 900.0);
+real maxStepRise = getARGV("-maxsteprise", 500.0);
+int maxBisections = getARGV("-maxbisections", 10);
+
+real t = 0.0;
+{
+  ifstream fchk(outPrefix+"ckpt_3d_slit_transient.txt");
+  fchk >> t;
+  for (int i=0;i<T.n;i++) fchk >> T[][i];
+  cout << "Resumed at t="<<t<<"s Tmax="<<T[].max << endl;
+}
+if (t <= 1e-12) {
+  if (abs(T[].max-Tcold) > 1e-6 || abs(T[].min-Tcold) > 1e-6)
+    cout << "TZERO-MISMATCH checkpoint T=[" << T[].min << "," << T[].max
+         << "] vs -tzero " << Tcold << endl;
+  assert(abs(T[].max-Tcold) <= 1e-6 && abs(T[].min-Tcold) <= 1e-6);
+}
+
+{
+  ofstream fout(outPrefix+"transient_3d_slit.csv", append);
+  if (t <= 1e-12) fout << "t,I0,Tmax,TmaxLeft,TmaxRight,fracLeft,prePulse\n";
+
+  ofstream fdiag(outPrefix+"diagnostics_3d_slit.csv", append);
+  int diagFileCheck = exec("test -s "+outPrefix+"diagnostics_3d_slit.csv");
+  bool diagCsvHasHeader = (diagFileCheck == 0);
+  writeDiagnosticsMetadata(outPrefix+"diagnostics_positions_3d_slit.csv");
+  if (!diagCsvHasHeader) {
+    fdiag << "t,I0,Tmax,fracLeft,V_CL_plus,V_CL_minus";
+    for (int i=0;i<nTapsPerSide;i++) fdiag << ",V1_" << (i+1);
+    for (int i=0;i<nTapsPerSide;i++) fdiag << ",V2_" << (i+1);
+    for (int i=0;i<nRTDsPerSide;i++) fdiag << ",RTD1_" << (i+1);
+    for (int i=0;i<nRTDsPerSide;i++) fdiag << ",RTD2_" << (i+1);
+    fdiag << ",H1,H2\n";
+  }
+
+  int step = 0;
+  while (t < tEnd-1e-12 && step < maxStepsThisRun && T[].max < tmaxCutoff){
+    real I0w = I0ofT(t);
+    real tElecStart = clock();
+    for (int i=0;i<=nxs;i++){
+      real xx = xSample[i];
+      for (int k=0;k<nStrip;k++){
+        real zz = zStrip[k];
+        sCu[k]=T(xx,yCuTop,zz); sAgB[k]=T(xx,yAgBmid,zz); sHast[k]=T(xx,yHastMid,zz);
+        sSc[k]=T(xx,yScmid,zz); sAgT[k]=T(xx,yAgTmid,zz);
+      }
+      Earr[i] = solveEX(I0w);
+    }
+    real tElecDone = clock();
+
+    real dt = dtCapped(t);
+    if (dt <= 1e-9) break;
+
+    bool inAboveIcPhase = (currentRatio > 1.0 && t >= tCrossIc-1e-9 && t < Tramp-1e-9);
+    bool inHoldPhase = (holdDtFrac > 0.0 && t > tHoldRef + 0.2);
+
+    real qHeaterNow = 0.0;
+    if (t >= tPulseStart-1e-12 && t < tPulseEnd) qHeaterNow = qHeater;
+
+    real tSolveStart = clock();
+    source = sourceOf(region, Efun(x), T);
+    Told = T;
+    kfun = kOf(region, Told);
+    rhocpfun = rhoCpOf(region, Told);
+
+    real TmaxBefore = Told[].max, TminBefore = Told[].min;
+    real jcBefore = sstJc(TmaxBefore);
+    real jcRef = sstJc(Tcold);
+    real dtTry = dt;
+    int bisectCount = 0;
+    real jcFrac = 0.0;
+    bool solveOk = false;
+    while (!solveOk){
+      solve heatStep(T, w) =
+          int3d(Th3)( rhocpfun*T*w/dtTry + kfun*(dx(T)*dx(w) + dy(T)*dy(w) + dz(T)*dz(w)) )
+        - int3d(Th3)( rhocpfun*Told*w/dtTry + source*w )
+        - int2d(Th3, 3)( qHeaterNow*(x>xHeatLo)*(x<xHeatHi)*(z>zHeatLo)*(z<zHeatHi)*w )
+        + on(2, 4, T=Tcold);
+      bool isNan = (T[].max != T[].max) || (T[].min != T[].min);
+      bool blewUp = isNan || (T[].max-TmaxBefore > maxStepRise) || (TminBefore-T[].min > maxStepRise);
+      bool jcTooFast = false;
+      if ((inAboveIcPhase || inHoldPhase) && !blewUp){
+        jcFrac = abs(sstJc(T[].max)-jcBefore)/max(jcRef, 1e-30);
+        jcTooFast = jcFrac > maxJcFracChange;
+      }
+      if (inHoldPhase && !blewUp && abs(T[].max-TmaxBefore) > holdMaxRise) jcTooFast = true;
+      if (!blewUp && !jcTooFast) solveOk = true;
+      else {
+        bisectCount++;
+        cout << "[bisect] step=" << step << " t=" << t << " dtTry=" << dtTry
+             << " jcFrac=" << jcFrac << " Tmax=" << T[].max << " Tmin=" << T[].min
+             << " -- halving (attempt " << bisectCount << "/" << maxBisections << ")" << endl;
+        if (bisectCount > maxBisections){
+          cout << "FATAL: heatStep did not stabilize after " << maxBisections
+               << " bisections at t=" << t << " (started from dt=" << dt << ")" << endl;
+          assert(false);
+        }
+        dtTry = dtTry/2.0;
+      }
+    }
+    dt = dtTry;
+    if (inAboveIcPhase){
+      if (jcFrac < 0.5*maxJcFracChange) rampDtAboveIc = dtTry*2.0;
+      else rampDtAboveIc = dtTry;
+    }
+    if (inHoldPhase){
+      if (jcFrac < 0.5*maxJcFracChange && abs(T[].max-TmaxBefore) < 0.5*holdMaxRise) holdDtNext = dtTry*2.0;
+      else holdDtNext = dtTry;
+    }
+    real tSolveDone = clock();
+    cout << "[profile] step=" << step << " elecSplit=" << (tElecDone-tElecStart)
+         << "s pdeSolve=" << (tSolveDone-tSolveStart) << "s bisections=" << bisectCount << endl;
+
+    t += dt;
+    for (int i=0;i<nPhase;i++) if (abs(t-phaseBounds[i])<1e-9) t = phaseBounds[i];
+    step++;
+
+    real TmaxLeft = T(heaterX,yCuTop,zLeftRep);
+    real TmaxRight = T(heaterX,yCuTop,zRightRep);
+    real I0Now = I0ofT(t);
+    real prePulse = (t < tPulseStart) ? 1.0 : 0.0;
+    real fracLeft = 0.5;
+    cout << "t="<<t<<"s I0="<<I0Now<<" Tmax="<<T[].max<<" TmaxL="<<TmaxLeft<<" TmaxR="<<TmaxRight << endl;
+    fout << t << "," << I0Now << "," << T[].max << "," << TmaxLeft << "," << TmaxRight << "," << fracLeft << "," << prePulse << "\n";
+
+    // Voltages use the E solved from the step-START temperature (same
+    // convention as the 3D-slit script), logged against the step-end t.
+    diagAllTapVoltages(diagVL, diagVR);
+    real VclPlus = 0.0;
+    real VclMinus = diagVcum(Lx, -1);
+    fdiag << t << "," << I0Now << "," << T[].max << "," << fracLeft << "," << VclPlus << "," << VclMinus;
+    for (int i=0;i<nTapsPerSide;i++) fdiag << "," << diagVL[i];
+    for (int i=0;i<nTapsPerSide;i++) fdiag << "," << diagVR[i];
+    for (int i=0;i<nRTDsPerSide;i++) fdiag << "," << T(xRTD[i], yB7, zDiagLeft);
+    for (int i=0;i<nRTDsPerSide;i++) fdiag << "," << T(xRTD[i], yB7, zDiagRight);
+    fdiag << "," << hallNotModeled << "," << hallNotModeled << "\n";
+
+    {
+      ofstream fchkOut(outPrefix+"ckpt_3d_slit_transient.txt");
+      fchkOut.precision(12);
+      fchkOut << t << "\n";
+      for (int i=0;i<T.n;i++) fchkOut << T[][i] << "\n";
+    }
+  }
+  if (T[].max >= tmaxCutoff) cout << "Tmax cutoff " << tmaxCutoff << "K reached (Tmax="
+       << T[].max << "K) -- stopping early, " << (maxStepsThisRun-step)
+       << " step(s) skipped this invocation" << endl;
+}
+cout << "Saved checkpoint at t="<<t<<"s" << endl;
+cout << "[profile] totalInvocation=" << (clock()-tInvocationStart) << "s" << endl;
