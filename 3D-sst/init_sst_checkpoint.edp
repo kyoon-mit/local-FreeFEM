@@ -1,5 +1,5 @@
 // init_sst_checkpoint.edp -- uniform T = -tzero checkpoint for step_sst_transient.edp.
-// Format: t, then T[] (no E arrays). Run from 3D-slit/sst/.
+// Format: t, then T[] (no E arrays). Run from 3D-sst/.
 include "sst_mesh.idp"
 include "getARGV.idp"
 
@@ -9,7 +9,7 @@ real tZero = getARGV("-tzero", 77.0);
 fespace Vh3(Th3, P1);
 Vh3 T = tZero;
 {
-  ofstream fchkOut(outPrefix+"ckpt_3d_slit_transient.txt");
+  ofstream fchkOut(outPrefix+"ckpt_sst.txt");
   fchkOut.precision(12);
   fchkOut << 0.0 << "\n";
   for (int i=0;i<T.n;i++) fchkOut << T[][i] << "\n";

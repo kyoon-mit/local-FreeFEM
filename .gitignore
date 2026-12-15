@@ -27,4 +27,4 @@
 3D-slit/*/condor/payload*.tar.gz
 3D-slit/*/condor/_payload_build*/
 __pycache__/
-3D-slit/sst/runs/
+3D-sst/runs/

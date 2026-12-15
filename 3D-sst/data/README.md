@@ -1,4 +1,4 @@
-# sst/data
+# 3D-sst/data
 
 `sst_icw_robinson.txt`: self-field Ic per width and n-value vs temperature for
 SST "High Field Low Temperature" 4 mm REBCO tape. Columns: T (K), Ic/w (A/cm), n.

@@ -32,12 +32,14 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 INIT_SCRIPT = "init_3d_slit_transient_checkpoint.edp"
 STEP_SCRIPT = "step_3d_slit_transient_diag.edp"
 # --deck: which FreeFEM deck to drive. Each entry is (working directory,
-# init script, step script); both decks write the same checkpoint/CSV names,
-# and run directories live under the deck's own directory. "sst" is the
-# 4 mm SST tape without a slit (../sst/README.md).
+# init script, step script, transient CSV, checkpoint). Run directories live
+# under the deck's own directory. "sst" is the 4 mm SST tape without a slit
+# (3D-sst/README.md at the repo root).
 DECKS = {
-    "slit": (SCRIPT_DIR, INIT_SCRIPT, STEP_SCRIPT),
-    "sst": (SCRIPT_DIR.parent / "sst", "init_sst_checkpoint.edp", "step_sst_transient.edp"),
+    "slit": (SCRIPT_DIR, INIT_SCRIPT, STEP_SCRIPT,
+             "transient_3d_slit.csv", "ckpt_3d_slit_transient.txt"),
+    "sst": (SCRIPT_DIR.parent.parent / "3D-sst", "init_sst_checkpoint.edp",
+            "step_sst_transient.edp", "transient_sst.csv", "ckpt_sst.txt"),
 }
 TRANSIENT_CSV = "transient_3d_slit.csv"
 
@@ -274,7 +276,7 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
             hold_dt_max=DEFAULT_HOLD_DT_MAX, hold_max_rise=DEFAULT_HOLD_MAX_RISE,
             ramp_start_frac=DEFAULT_RAMP_START_FRAC, dt_scale=DEFAULT_DT_SCALE,
             deck="slit", heater_args=None):
-    work_dir, init_script, step_script = DECKS[deck]
+    work_dir, init_script, step_script, transient_csv, ckpt_name = DECKS[deck]
     heater_args = heater_args or {}
     meta = {"deck": deck, **heater_args, "t0": t0, "ratio": ratio, "ramp_rate": ramp_rate,
             "heater_power": heater_power, "runaway_tmax": runaway_tmax,
@@ -293,10 +295,10 @@ def run_one(ratio, label, base_dir="runs", runaway_tmax=DEFAULT_RUNAWAY_TMAX,
 
     log_path = run_dir / "run.log"
     status_path = run_dir / "status.json"
-    csv_path = run_dir / TRANSIENT_CSV
+    csv_path = run_dir / transient_csv
 
     if resume:
-        ckpt_path = run_dir / "ckpt_3d_slit_transient.txt"
+        ckpt_path = run_dir / ckpt_name
         if not ckpt_path.exists():
             sys.exit(f"--resume given but no checkpoint found at {ckpt_path} -- "
                      f"nothing to resume. Omit --resume to start fresh (this "
@@ -540,7 +542,7 @@ def main():
                         f"CLAUDE.md's adaptive-bisection section.")
     p.add_argument("--deck", choices=sorted(DECKS), default="slit",
                    help="FreeFEM deck: 'slit' (3D-slit electrothermal, default) or "
-                        "'sst' (4 mm SST tape, no slit, ../sst/). Run directories go "
+                        "'sst' (4 mm SST tape, no slit, 3D-sst/). Run directories go "
                         "under the deck's own directory.")
     p.add_argument("--heater-t", type=float, default=None,
                    help="sst deck only: heater pulse start time in s (default: ramp end)")

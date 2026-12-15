@@ -1,8 +1,10 @@
 # CLAUDE.md — repo orientation for agents
 
-HTS tape quench/self-field simulation in FreeFEM. Three model tracks:
-`2D/`, `3D/`, `3D-slit/` (most active; adds a laser slit + B-field self-field
-modeling). Human-facing history/rationale: `PROJECT_CONTEXT_SUMMARY.md`
+HTS tape quench/self-field simulation in FreeFEM. Four model tracks:
+`2D/`, `3D/`, `3D-slit/` (adds a laser slit + B-field self-field
+modeling), `3D-sst/` (4 mm SST tape, no slit, measured layers and Jc(T);
+reuses `3D-slit/shared/` and is driven by
+`3D-slit/electrothermal/run_transient.py --deck sst`). Human-facing history/rationale: `PROJECT_CONTEXT_SUMMARY.md`
 (root). Per-track usage: `<track>/README.md`. Track-specific agent notes:
 `3D-slit/CLAUDE.md` — read it before touching that directory.
 

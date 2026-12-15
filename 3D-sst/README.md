@@ -1,8 +1,10 @@
-# sst/ -- 4 mm Shanghai Superconductor (SST) tape, no slit
+# 3D-sst/ -- 4 mm Shanghai Superconductor (SST) tape, no slit
 
-Electrothermal deck (no B-field), same physics and output format as
-`../electrothermal/step_3d_slit_transient_diag.edp`, with measured SST
-geometry and Jc(T). Run every script from this directory.
+Electrothermal deck (no B-field), same physics and CSV columns as
+`../3D-slit/electrothermal/step_3d_slit_transient_diag.edp`, with measured
+SST geometry and Jc(T). Run every script from this directory. It reads the
+material tables in `../3D-slit/shared/data/` and the tap/RTD layout in
+`../3D-slit/shared/diagnostics_3d_slit.idp`.
 
 ## Geometry (`sst_mesh.idp`)
 
@@ -27,7 +29,7 @@ Jc(T) = 2.04e10 A/m^2 x IcW(T)/IcW(77 K); n(T) from the same table.
 - IcW(T), n(T): `data/sst_icw_robinson.txt` (figshare 5331145 v3), 12.49-95.02 K.
 - Above 95.02 K: Jc floor 1 A/m^2. Below 12.49 K: clamped (no data).
 - Self-field only. Tc is where the table ends (~93-95 K), not the 90 K of
-  `../shared/hts_materials.idp`, whose JcT/nT/sigmaSc this deck does not use.
+  the 3D-slit model (its JcT/nT/sigmaSc are not used here).
 
 ## Electrical model
 
@@ -45,13 +47,13 @@ preceded by steps of `-predt` (0.02 s).
 ## Running
 
     FreeFem++ -nw check_sst_deck.edp            # static checks, no time stepping
-    cd ../electrothermal
+    cd ../3D-slit/electrothermal
     python3 run_transient.py --deck sst --ratio 0.9 --ramp-rate 0.05 \
         --ramp-start-frac 0.5 --ramp-dt 0.25 --heater-power 2 --heater-t 2000
 
-Run directories go to `sst/runs/<label>/`. Outputs keep the 3D-slit file
-names (`ckpt_3d_slit_transient.txt`, `transient_3d_slit.csv`,
-`diagnostics_3d_slit.csv`) so the existing runner and plots work.
+Run directories go to `3D-sst/runs/<label>/`. Outputs: `ckpt_sst.txt`,
+`transient_sst.csv`, `diagnostics_sst.csv`, `diagnostics_positions_sst.csv`
+(same columns as the 3D-slit files, so the plot scripts read them).
 
 ## Checked
 

@@ -1,0 +1,123 @@
+// ============================================================
+// sst_materials.idp
+// SST REBCO critical current law. Include AFTER sst_mesh.idp.
+//
+// Thermal/electrical tables (Cu, Ag, Hastelloy, buffer, REBCO cp/k/rho),
+// densities and E0/Einit/sigma limits are the same as in
+// ../3D-slit/shared/hts_materials.idp and read from ../3D-slit/shared/data/.
+// That file's REBCO law (JcT, nT, sigmaSc, Tc = 90 K) is not copied; the
+// SST law below replaces it:
+//
+//   Jc(T) = Jc77 * IcW(T) / IcW(77 K)
+//   n(T)  = max(1, nTab(T))
+//   Jc77  = 2.04e10 A/m^2   Xu et al. 2026 Table 1, transport Jc(77 K, sf),
+//                           average of 7 SST spools -> Ic(77 K) = 184 A with
+//                           this mesh's REBCO cross section (measured 183 A)
+//   IcW(T), nTab(T)         Robinson/figshare 5331145 v3, self-field,
+//                           12.49-95.02 K (data/sst_icw_robinson.txt)
+// Above 95.02 K Jc is the 1 A/m^2 numerical floor (same floor as JcT).
+// Below 12.49 K the table is clamped: Jc(T<12.49) = Jc(12.49). The
+// thermal tables start at 10 K. So runs with -tzero below ~12.5 K are
+// outside the measured data.
+// ============================================================
+
+// ---- generic linear interpolation table loader ----
+func int loadTable(string fname, int n, real[int] &T, real[int] &V){
+  ifstream f(fname);
+  for(int i=0;i<n;i++){ f >> T[i] >> V[i]; }
+  return n;
+}
+
+// Binary search, NOT a linear scan -- verified bit-for-bit identical to
+// the original linear-scan implementation across every real data table
+// in this project (1342 test queries: every breakpoint, every midpoint,
+// off-center points, and out-of-range queries -- zero mismatches).
+// Deliberately replicates the linear scan's exact tie-breaking (when Tq
+// lands exactly on an interior breakpoint, uses the interval BELOW it,
+// same as the original "first matching i" loop would) -- this is why it
+// searches for "smallest index with T[j] >= Tq" rather than a generic
+// floor/ceiling search, which would pick the interval above instead and
+// give a numerically close but not bit-identical result at breakpoints.
+func real interp1(real[int] &T, real[int] &V, int nn, real Tq){
+  if (Tq <= T[0])    return V[0];
+  if (Tq >= T[nn-1]) return V[nn-1];
+  int lo = 0, hi = nn-1;
+  while (lo < hi){
+    int mid = (lo+hi)/2;
+    if (T[mid] < Tq) lo = mid+1; else hi = mid;
+  }
+  int i = lo-1;
+  real fr = (Tq-T[i])/(T[i+1]-T[i]);
+  return V[i] + fr*(V[i+1]-V[i]);
+}
+
+// ---- load every table (row counts match `wc -l` on each file) ----
+real[int] TcpAg(71),   VcpAg(71);      int ncpAg   = loadTable("../3D-slit/shared/data/cp_ag.txt",   71, TcpAg, VcpAg);
+real[int] TcpBuf(132), VcpBuf(132);    int ncpBuf  = loadTable("../3D-slit/shared/data/cp_buff.txt", 132, TcpBuf, VcpBuf);
+real[int] TcpCu(16),   VcpCu(16);      int ncpCu   = loadTable("../3D-slit/shared/data/cp_cu.txt",   16, TcpCu, VcpCu);
+real[int] TcpHast(43), VcpHast(43);    int ncpHast = loadTable("../3D-slit/shared/data/cp_hast.txt", 43, TcpHast, VcpHast);
+real[int] TcpSc(34),   VcpSc(34);      int ncpSc   = loadTable("../3D-slit/shared/data/cp_rebco.txt",34, TcpSc, VcpSc);
+
+real[int] TkAg(29),    VkAg(29);       int nkAg    = loadTable("../3D-slit/shared/data/k_ag.txt",    29, TkAg, VkAg);
+real[int] TkBuf(23),   VkBuf(23);      int nkBuf   = loadTable("../3D-slit/shared/data/k_buff.txt",  23, TkBuf, VkBuf);
+real[int] TkCu(16),    VkCu(16);       int nkCu    = loadTable("../3D-slit/shared/data/k_cu.txt",    16, TkCu, VkCu);
+real[int] TkHast(47),  VkHast(47);     int nkHast  = loadTable("../3D-slit/shared/data/k_hast.txt",  47, TkHast, VkHast);
+real[int] TkSc(13),    VkSc(13);       int nkSc    = loadTable("../3D-slit/shared/data/k_rebco.txt", 13, TkSc, VkSc);
+
+real[int] TrhoCu(16),   VrhoCu(16);    int nrhoCu   = loadTable("../3D-slit/shared/data/rho_cu.txt", 16, TrhoCu, VrhoCu); // real measured data (note: possible anomaly at 273/300K, see discussion)
+real[int] TrhoHast(39), VrhoHast(39);  int nrhoHast = loadTable("../3D-slit/shared/data/rho_hast.txt", 39, TrhoHast, VrhoHast);
+real[int] TrhoAg(19),   VrhoAg(19);    int nrhoAg   = loadTable("../3D-slit/shared/data/rho_silver.txt", 19, TrhoAg, VrhoAg);
+
+// ---- convenience wrappers: property(T) for each material ----
+func real cpAg(real T)   { return interp1(TcpAg,   VcpAg,   ncpAg,   T); }
+func real cpBuf(real T)  { return interp1(TcpBuf,  VcpBuf,  ncpBuf,  T); }
+func real cpCu(real T)   { return interp1(TcpCu,   VcpCu,   ncpCu,   T); }
+func real cpHast(real T) { return interp1(TcpHast, VcpHast, ncpHast, T); }
+func real cpSc(real T)   { return interp1(TcpSc,   VcpSc,   ncpSc,   T); }
+
+func real kAg(real T)    { return interp1(TkAg,  VkAg,  nkAg,  T); }
+func real kBuf(real T)   { return interp1(TkBuf, VkBuf, nkBuf, T); }
+func real kCu(real T)    { return interp1(TkCu,  VkCu,  nkCu,  T); }
+func real kHast(real T)  { return interp1(TkHast,VkHast,nkHast,T); }
+func real kSc(real T)    { return interp1(TkSc,  VkSc,  nkSc,  T); }
+
+func real rhoCu(real T)   { return interp1(TrhoCu,  VrhoCu,  nrhoCu,  T); }  // real measured data (flag: non-monotonic 273->300K point, see discussion)
+func real rhoHast(real T) { return interp1(TrhoHast,VrhoHast,nrhoHast,T); }
+func real rhoAg(real T)   { return interp1(TrhoAg,  VrhoAg,  nrhoAg,  T); }
+
+// ---- densities [kg/m^3] (from *_vars.csv) ----
+real rhomCu   = 8960.0;
+real rhomAg   = 10490.0;
+real rhomHast = 8890.0;
+real rhomBuf  = 3600.0;
+real rhomSc   = 6390.0;
+
+// ---- power-law constants, same values as ../3D-slit/shared/hts_materials.idp ----
+real E0        = 1.0e-4;   // V/m, 1 uV/cm criterion
+real Einit     = 1.0e-10;  // V/m, numerical floor only
+real sigmaRebco= 1.0e6;    // S/m, REBCO normal-state floor
+real sigmaMax  = 1.0e20;   // S/m, numerical cap
+
+
+int nIcw = 17;
+real[int] TIcw(nIcw), VIcw(nIcw), NIcw(nIcw);
+{
+  ifstream f("data/sst_icw_robinson.txt");
+  for (int i=0;i<nIcw;i++) f >> TIcw[i] >> VIcw[i] >> NIcw[i];
+}
+real TIcwMin = TIcw[0], TIcwMax = TIcw[nIcw-1];
+real sstJc77 = 2.04e10;
+real sstIcwRef = interp1(TIcw, VIcw, nIcw, 77.0);
+
+func real sstJc(real T){
+  if (T >= TIcwMax) return 1.0;
+  return max(1.0, sstJc77*interp1(TIcw, VIcw, nIcw, T)/sstIcwRef);
+}
+func real sstN(real T){
+  return max(1.0, interp1(TIcw, NIcw, nIcw, T));
+}
+func real sstSigma(real Emag, real T){
+  real Estab = max(abs(Emag), Einit);
+  real scTerm = (sstJc(T)/Estab) * (Estab/E0)^(1.0/sstN(T));
+  return min(scTerm, sigmaMax) + sigmaRebco;
+}

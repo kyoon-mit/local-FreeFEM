@@ -17,7 +17,7 @@
 // 012011, Fig. 2), so Ag is top/bottom only and the side walls are Cu.
 //
 // xSlitStart/xSlitEnd/zSlitCenter are NOT a slit here: they only set the
-// voltage-tap/RTD span for ../shared/diagnostics_3d_slit.idp, kept equal
+// voltage-tap/RTD span for ../3D-slit/shared/diagnostics_3d_slit.idp, kept equal
 // to the 3D-slit values so tap positions match the older datasets.
 // ============================================================
 

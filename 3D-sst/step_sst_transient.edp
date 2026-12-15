@@ -1,11 +1,11 @@
 // ============================================================
 // step_sst_transient.edp
 // Transient electrothermal run of the 4 mm SST tape (sst_mesh.idp), no slit.
-// Run from 3D-slit/sst/ (paths to ../shared and data/ are relative).
+// Run from 3D-sst/ (paths to ../3D-slit/shared and data/ are relative).
 //
-// Same flags, time-step schedule, bisection guards, checkpoint and CSV
-// formats as ../electrothermal/step_3d_slit_transient_diag.edp, so
-// ../electrothermal/run_transient.py --deck sst drives it unchanged.
+// Same flags, time-step schedule, bisection guards, checkpoint format and
+// CSV columns as ../3D-slit/electrothermal/step_3d_slit_transient_diag.edp, so
+// ../3D-slit/electrothermal/run_transient.py --deck sst drives it.
 // Differences from the 3D-slit script:
 //   - geometry and Jc(T), n(T): see sst_mesh.idp / sst_materials.idp
 //   - no slit, so no left/right current split. fracLeft is written as 0.5,
@@ -189,7 +189,7 @@ func real Efun(real xx){ return interp1(xSample, Earr, nxs+1, xx); }
 func real ElFun(real xx){ return Efun(xx); }
 func real ErFun(real xx){ return Efun(xx); }
 
-include "../shared/diagnostics_3d_slit.idp"
+include "../3D-slit/shared/diagnostics_3d_slit.idp"
 real[int] diagVL(nTapsPerSide), diagVR(nTapsPerSide);
 
 fespace Vh3(Th3, P1);
@@ -207,7 +207,7 @@ int maxBisections = getARGV("-maxbisections", 10);
 
 real t = 0.0;
 {
-  ifstream fchk(outPrefix+"ckpt_3d_slit_transient.txt");
+  ifstream fchk(outPrefix+"ckpt_sst.txt");
   fchk >> t;
   for (int i=0;i<T.n;i++) fchk >> T[][i];
   cout << "Resumed at t="<<t<<"s Tmax="<<T[].max << endl;
@@ -220,13 +220,13 @@ if (t <= 1e-12) {
 }
 
 {
-  ofstream fout(outPrefix+"transient_3d_slit.csv", append);
+  ofstream fout(outPrefix+"transient_sst.csv", append);
   if (t <= 1e-12) fout << "t,I0,Tmax,TmaxLeft,TmaxRight,fracLeft,prePulse\n";
 
-  ofstream fdiag(outPrefix+"diagnostics_3d_slit.csv", append);
-  int diagFileCheck = exec("test -s "+outPrefix+"diagnostics_3d_slit.csv");
+  ofstream fdiag(outPrefix+"diagnostics_sst.csv", append);
+  int diagFileCheck = exec("test -s "+outPrefix+"diagnostics_sst.csv");
   bool diagCsvHasHeader = (diagFileCheck == 0);
-  writeDiagnosticsMetadata(outPrefix+"diagnostics_positions_3d_slit.csv");
+  writeDiagnosticsMetadata(outPrefix+"diagnostics_positions_sst.csv");
   if (!diagCsvHasHeader) {
     fdiag << "t,I0,Tmax,fracLeft,V_CL_plus,V_CL_minus";
     for (int i=0;i<nTapsPerSide;i++) fdiag << ",V1_" << (i+1);
@@ -339,7 +339,7 @@ if (t <= 1e-12) {
     fdiag << "," << hallNotModeled << "," << hallNotModeled << "\n";
 
     {
-      ofstream fchkOut(outPrefix+"ckpt_3d_slit_transient.txt");
+      ofstream fchkOut(outPrefix+"ckpt_sst.txt");
       fchkOut.precision(12);
       fchkOut << t << "\n";
       for (int i=0;i<T.n;i++) fchkOut << T[][i] << "\n";

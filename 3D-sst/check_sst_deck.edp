@@ -1,6 +1,6 @@
 // check_sst_deck.edp -- static checks of the SST deck, no time stepping.
 // Region volumes vs layer geometry, Ic(T), and the E-I curve at uniform T.
-// Run from 3D-slit/sst/:  FreeFem++ -nw check_sst_deck.edp [-tzero 77]
+// Run from 3D-sst/:  FreeFem++ -nw check_sst_deck.edp [-tzero 77]
 include "sst_mesh.idp"
 include "sst_materials.idp"
 include "getARGV.idp"
