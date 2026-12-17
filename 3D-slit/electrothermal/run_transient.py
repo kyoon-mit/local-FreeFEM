@@ -554,6 +554,14 @@ def main():
                    help="sst deck only: heater centre z in m (default: width/2)")
     p.add_argument("--heater-size", type=float, default=None,
                    help="sst deck only: heater square side in m (default: 2e-3)")
+    p.add_argument("--cool-t", type=float, default=None,
+                   help="sst deck only: cooling-loss start time in s. From then on the two "
+                        "cooled end faces follow t0 + rise*(1-exp(-(t-cool_t)/tau)). "
+                        "Default: off (ends stay at --t0). Use with --hold-dt-frac > 0.")
+    p.add_argument("--cool-rise", type=float, default=None,
+                   help="sst deck only: final end-face temperature rise in K (default: 0)")
+    p.add_argument("--cool-tau", type=float, default=None,
+                   help="sst deck only: end-face warm-up time constant in s (default: 1)")
     p.add_argument("--heater-power", type=float, default=None,
                    help=f"Heater pulse power in W (default: {DEFAULT_HEATER_POWER} for "
                         f"--deck slit, 0 for --deck sst). 0 "
@@ -596,10 +604,13 @@ def main():
         args.heater_power = 0.0 if args.deck == "sst" else DEFAULT_HEATER_POWER
     heater_flags = {"heatert": args.heater_t, "heaterdur": args.heater_dur,
                     "heaterx": args.heater_x, "heaterz": args.heater_z,
-                    "heatersize": args.heater_size}
+                    "heatersize": args.heater_size,
+                    "coolt": args.cool_t, "coolrise": args.cool_rise,
+                    "cooltau": args.cool_tau}
     heater_args = {k: v for k, v in heater_flags.items() if v is not None}
     if heater_args and args.deck != "sst":
-        p.error("--heater-t/--heater-dur/--heater-x/--heater-z/--heater-size need --deck sst")
+        p.error("--heater-t/--heater-dur/--heater-x/--heater-z/--heater-size and "
+                "--cool-t/--cool-rise/--cool-tau need --deck sst")
     summary = run_one(args.ratio, label, args.base_dir, args.runaway_tmax, args.deviation_eps,
             args.recover_eps, args.recover_hold_time, args.max_steps, args.force,
             args.freefem_bin, args.trend_window, args.trend_eps, args.resume,

@@ -19,6 +19,8 @@
 //     (-heaterx -heaterz -heatersize -heatert -heaterdur). -heatert < 0
 //     (default) fires at ramp end, i.e. the old timing.
 //     -heaterpower default is 0 here (no heater).
+//   - cooling loss: -coolt/-coolrise/-cooltau warm the two cooled end faces
+//     from Tcold along an exponential (default off). See the [cool] block.
 // ============================================================
 
 real tInvocationStart = clock();
@@ -93,11 +95,36 @@ real tEnd = tHoldRef + holdTime;
 cout << "[hold] holdTime=" << holdTime << " holdDtFrac=" << holdDtFrac
      << " holdDtMax=" << holdDtMax << " tEnd=" << tEnd << endl;
 
+// ---- cooling loss: the two cooled end faces warm up ----
+// The tape is cooled only through its x-end faces (labels 2, 4); the other
+// faces are adiabatic. -coolt < 0 (default) = off: the ends stay at Tcold for
+// the whole run, i.e. unchanged behavior. With -coolt >= 0 the end faces follow
+//   Tbc(t) = Tcold + coolRise*(1 - exp(-(t-coolT)/coolTau))   for t > coolT,
+// the warm-up of a cold mass after its cooling stops. Ic, jcRef and the t=0
+// checkpoint check stay referenced to Tcold, so -ratio keeps its meaning.
+// Pair with the hold controller (-holddtfrac > 0): its Jc-swing check then
+// also bounds how far the end temperature may move in one step.
+real coolT = getARGV("-coolt", -1.0);
+real coolRise = getARGV("-coolrise", 0.0);
+real coolTau = getARGV("-cooltau", 1.0);
+if (coolT >= 0.0 && coolTau <= 0.0){
+  cout << "ERROR: -cooltau " << coolTau << " must be > 0" << endl;
+  assert(false);
+}
+func real TbcOf(real tt){
+  if (coolT < 0.0 || tt <= coolT) return Tcold;
+  return Tcold + coolRise*(1.0 - exp(-(tt-coolT)/coolTau));
+}
+// a step must land on coolT, not straddle it
+real coolBound = tEnd;
+if (coolT >= 0.0) coolBound = coolT;
+cout << "[cool] coolT=" << coolT << " coolRise=" << coolRise << " coolTau=" << coolTau << endl;
+
 func real I0ofT(real tt){
   if (tt < Tramp) return I0Start + (I0Target-I0Start)*(tt/Tramp);
   return I0Target;
 }
-real[int] phaseBounds = [tCrossIc, Tramp, tPulseStart, tPulseEnd, tPulseEnd+0.2, tEnd];
+real[int] phaseBounds = [tCrossIc, Tramp, tPulseStart, tPulseEnd, tPulseEnd+0.2, tEnd, coolBound];
 int nPhase = phaseBounds.n;
 func real dtRaw(real tt){
   if (tt >= tPulseStart-1e-12 && tt < tPulseEnd) return 0.002*dtScale;
@@ -274,11 +301,13 @@ if (t <= 1e-12) {
     real jcFrac = 0.0;
     bool solveOk = false;
     while (!solveOk){
+      // implicit step: end-face temperature at the step's end time
+      real TbcNow = TbcOf(t+dtTry);
       solve heatStep(T, w) =
           int3d(Th3)( rhocpfun*T*w/dtTry + kfun*(dx(T)*dx(w) + dy(T)*dy(w) + dz(T)*dz(w)) )
         - int3d(Th3)( rhocpfun*Told*w/dtTry + source*w )
         - int2d(Th3, 3)( qHeaterNow*(x>xHeatLo)*(x<xHeatHi)*(z>zHeatLo)*(z<zHeatHi)*w )
-        + on(2, 4, T=Tcold);
+        + on(2, 4, T=TbcNow);
       bool isNan = (T[].max != T[].max) || (T[].min != T[].min);
       bool blewUp = isNan || (T[].max-TmaxBefore > maxStepRise) || (TminBefore-T[].min > maxStepRise);
       bool jcTooFast = false;

@@ -44,6 +44,28 @@ left/right split, so `fracLeft` = 0.5 and `V1_*` = `V2_*` in the CSVs.
 `-heatersize` (2 mm square on the top face). A pulse after ramp end is
 preceded by steps of `-predt` (0.02 s).
 
+## Cooling loss (trigger)
+
+The tape is cooled only through its two x-end faces (held at `-tzero`); all
+other faces are adiabatic. `-coolt` (s, default <0 = off), `-coolrise` (K) and
+`-cooltau` (s) make the end faces warm up as
+`Tbc(t) = tzero + coolrise*(1 - exp(-(t-coolt)/cooltau))` after `-coolt`. Ic
+and `-ratio` stay referenced to `-tzero`. Use with the hold controller
+(`--hold-dt-frac > 0`), whose Jc-swing check also limits the end-face rise per
+step. Driver flags: `--cool-t --cool-rise --cool-tau`. Margin to the
+current-sharing temperature Tcs at 77 K: 0.6 Ic 5.88 K, 0.7 Ic 4.37 K,
+0.8 Ic 2.87 K, 0.9 Ic 1.44 K, 0.95 Ic 0.72 K.
+
+## Branch runs from a ramp (`branch_runs.py`)
+
+Copies a finished ramp run to a new label and resumes it with new flags, so
+heater and cooling-loss runs reuse one ramp. The ramp's inputs are read from its
+`status.json` and passed again unchanged. `edge` mode brackets the heater power
+that just quenches (x2 steps, then geometric bisection, `--max-runs`);
+`one` mode runs one branch with any extra `run_transient.py` flags after `--`.
+Verdict per run: quench (runaway), recover (ends below Tcs), undecided (ends at
+or above Tcs; edge mode extends it once by `--extend` s). See the script header.
+
 ## Running
 
     FreeFem++ -nw check_sst_deck.edp            # static checks, no time stepping
