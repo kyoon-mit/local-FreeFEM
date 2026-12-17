@@ -55,6 +55,11 @@ and `-ratio` stay referenced to `-tzero`. Use with the hold controller
 step. Driver flags: `--cool-t --cool-rise --cool-tau`. Margin to the
 current-sharing temperature Tcs at 77 K: 0.6 Ic 5.88 K, 0.7 Ic 4.37 K,
 0.8 Ic 2.87 K, 0.9 Ic 1.44 K, 0.95 Ic 0.72 K.
+Pilot, 0.9 Ic, cooltau 2 s, hold 20 s: rise 1 K holds (Tmax 78.00 K, 0.44 K
+under Tcs); rise 3 K runs away 10.7 s after the start. A runaway from the
+ends heats at thousands of K/s, so cooling runs need `--max-bisections 20
+--hold-dt-max 0.2` (the 3 K run needed 11 halvings; the default 10 from
+dt 0.5 crashed at 90 K).
 
 ## Branch runs from a ramp (`branch_runs.py`)
 
