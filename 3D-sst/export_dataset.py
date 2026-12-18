@@ -36,7 +36,10 @@ labels.csv (one row per run)
   x-samples: status.json inputs "nxs", else manifest column nxs, else 60; the
   edge used for E_over_edge is the one found at the same nxs), Tmax_peak,
   t_300K (first time Tmax >= 300 K, s after ramp end; empty if never),
-  t_end, n_samples, and any --manifest columns as m_<name>.
+  Tmax_end, dTdt_end (K/s, line fit of Tmax over the last 2 s or last half of
+  the run), Tbc_end (cooled-end temperature at the end, cool runs; if it is
+  above Tcs the tape cannot get back below Tcs), t_end, n_samples, and any
+  --manifest columns as m_<name>.
 
 Needs numpy. Run from anywhere, e.g. in 3D-sst/:
   python3 export_dataset.py --runs-dir runs_data --out export_v1
@@ -205,6 +208,8 @@ def export_run(rdir, out_dir, rate, edges_by_nxs, force, mrow):
     e_edge = edges_by_nxs.get(nxs, {}).get(round(ratio, 4))
     tmax_raw = data[:, header.index("Tmax")]
     hot = np.nonzero(tmax_raw >= 300.0)[0]
+    tail = t_rel >= t_rel[-1] - min(2.0, 0.5 * (t_rel[-1] - t_rel[0]))
+    dtdt_end = float(np.polyfit(t_rel[tail], tmax_raw[tail], 1)[0]) if tail.sum() >= 2 else None
     if verdict is None:  # same rule as branch_runs.judge
         if s in QUENCH_STATUSES:
             verdict = "quench"
@@ -214,6 +219,10 @@ def export_run(rdir, out_dir, rate, edges_by_nxs, force, mrow):
             return None, f"failed:{s}"
     if run_type == "normal" and verdict == "recover":
         verdict = "stable"  # nothing was triggered, so nothing to recover from
+    tbc_end = None
+    if run_type == "cool":
+        tau = float(inp.get("cooltau", 1.0) or 1.0)
+        tbc_end = t0 + cool_rise * (1.0 - math.exp(-max(0.0, t_rel[-1] - trig) / tau))
     lab = {
         "run": run, "split": split_of(run), "run_type": run_type, "verdict": verdict,
         "quench": {"quench": 1, "recover": 0, "stable": 0}.get(verdict), "status": s,
@@ -230,6 +239,7 @@ def export_run(rdir, out_dir, rate, edges_by_nxs, force, mrow):
         "rise_over_margin": (cool_rise / (t_cs - t0)) if (run_type == "cool" and t_cs > t0) else None,
         "Tmax_peak": float(tmax_raw.max()),
         "t_300K": float(t_rel[hot[0]]) if hot.size else None,
+        "Tmax_end": float(tmax_raw[-1]), "dTdt_end": dtdt_end, "Tbc_end": tbc_end,
         "t_end": round(float(t_rel[-1]), 9), "n_samples": int(grid.size), "rate_hz": rate,
     }
     if force or not npz_path.exists():
@@ -270,6 +280,8 @@ def main():
     runs_dir = a.runs_dir if a.runs_dir.is_absolute() else SST_DIR / a.runs_dir
     (a.out / "runs").mkdir(parents=True, exist_ok=True)
     edges = parse_pilot_dirs(a.pilot_dir)
+    if not runs_dir.is_dir():
+        sys.exit(f"[export] no such runs dir: {runs_dir}")
     rdirs = sorted(d for d in runs_dir.iterdir() if d.is_dir())
     manifest = load_manifest(a.manifest, [d.name for d in rdirs])
 
