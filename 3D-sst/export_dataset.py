@@ -32,13 +32,19 @@ labels.csv (one row per run)
   that did not quench), quench (1/0, empty when undecided), status, ratio, t0, Tcs, trigger_t (s after
   ramp end; empty for normal), heater power/dur/x/z/size, E_J, E_over_edge
   (heater energy / pilot quench-edge energy at this ratio, centre heater, 10 ms),
-  cool_rise, cool_tau, rise_over_margin (rise / (Tcs - t0)), Tmax_peak,
+  cool_rise, cool_tau, rise_over_margin (rise / (Tcs - t0)), nxs (electrical
+  x-samples: status.json inputs "nxs", else manifest column nxs, else 60; the
+  edge used for E_over_edge is the one found at the same nxs), Tmax_peak,
   t_300K (first time Tmax >= 300 K, s after ramp end; empty if never),
   t_end, n_samples, and any --manifest columns as m_<name>.
 
 Needs numpy. Run from anywhere, e.g. in 3D-sst/:
   python3 export_dataset.py --runs-dir runs_data --out export_v1
   python3 export_dataset.py --runs-dir runs_data --out export_v1 --manifest ../../dataset/manifest.csv
+  python3 export_dataset.py ... --pilot-dir 60=runs_pilot --pilot-dir 200=runs_pilot200
+Edges: --pilot-dir [NXS=]DIR, repeatable (no NXS= means 60). With no edge files
+for nxs 60, the 2026-12-17 pilot table below is used; other nxs get no
+E_over_edge unless their edge files are given.
 Already exported runs are skipped unless --force.
 """
 import argparse
@@ -66,7 +72,7 @@ PILOT_EDGE_W = {0.6: (0.7071, 0.8409), 0.7: (0.5303, 0.6307), 0.8: (0.5, 0.5453)
 PILOT_EDGE_DUR = 0.01
 
 
-def load_edges(pilot_dir):
+def load_edges(pilot_dir, nxs):
     edges = {}
     if pilot_dir and pilot_dir.is_dir():
         for f in sorted(pilot_dir.glob("*_edge.json")):
@@ -75,9 +81,23 @@ def load_edges(pilot_dir):
             if lo and hi:
                 dur = d.get("heater", {}).get("dur", PILOT_EDGE_DUR)
                 edges[round(float(d["ratio"]), 4)] = math.sqrt(lo * hi) * dur
-    if not edges:
+    if not edges and nxs == 60:
         edges = {r: math.sqrt(lo * hi) * PILOT_EDGE_DUR for r, (lo, hi) in PILOT_EDGE_W.items()}
     return edges
+
+
+def parse_pilot_dirs(specs):
+    """'DIR' or 'NXS=DIR' -> {nxs: {ratio: E_edge_J}}; nxs 60 always present."""
+    out = {}
+    for spec in specs or [str(SST_DIR / "runs_pilot")]:
+        nxs, _, d = spec.partition("=")
+        if not (d and nxs.isdigit()):
+            nxs, d = "60", spec
+        d = Path(d) if Path(d).is_absolute() else SST_DIR / d
+        out[int(nxs)] = load_edges(d, int(nxs))
+    if 60 not in out:
+        out[60] = load_edges(None, 60)
+    return out
 
 
 def split_of(run):
@@ -131,7 +151,7 @@ def fnum(x):
     return "" if x is None else repr(float(x))
 
 
-def export_run(rdir, out_dir, rate, edges, force):
+def export_run(rdir, out_dir, rate, edges_by_nxs, force, mrow):
     run = rdir.name
     npz_path = out_dir / "runs" / f"{run}.npz"
     st_path, br_path = rdir / "status.json", rdir / "branch.json"
@@ -180,7 +200,9 @@ def export_run(rdir, out_dir, rate, edges, force):
         run_type, trig = "normal", None
     dur = float(inp.get("heaterdur", 0.01)) if run_type == "heat" else None
     e_j = p_heat * dur if run_type == "heat" else None
-    e_edge = edges.get(round(ratio, 4))
+    nxs_raw = inp.get("nxs", mrow.get("m_nxs"))
+    nxs = int(float(nxs_raw)) if nxs_raw not in (None, "") else 60
+    e_edge = edges_by_nxs.get(nxs, {}).get(round(ratio, 4))
     tmax_raw = data[:, header.index("Tmax")]
     hot = np.nonzero(tmax_raw >= 300.0)[0]
     if verdict is None:  # same rule as branch_runs.judge
@@ -195,7 +217,7 @@ def export_run(rdir, out_dir, rate, edges, force):
     lab = {
         "run": run, "split": split_of(run), "run_type": run_type, "verdict": verdict,
         "quench": {"quench": 1, "recover": 0, "stable": 0}.get(verdict), "status": s,
-        "ratio": ratio, "t0": t0, "Tcs": t_cs,
+        "ratio": ratio, "t0": t0, "Tcs": t_cs, "nxs": nxs,
         "trigger_t": None if trig is None else round(trig, 9),
         "heater_P": p_heat if run_type == "heat" else None, "heater_dur": dur,
         "heater_x": inp.get("heaterx") if run_type == "heat" else None,
@@ -239,21 +261,21 @@ def main():
                    help="directory of branch runs (relative paths are from 3D-sst/)")
     p.add_argument("--out", required=True, type=Path, help="output directory")
     p.add_argument("--rate", type=float, default=1000.0, help="even grid rate in Hz (default 1000)")
-    p.add_argument("--pilot-dir", type=Path, default=SST_DIR / "runs_pilot",
-                   help="where edge_*_edge.json live (default 3D-sst/runs_pilot)")
+    p.add_argument("--pilot-dir", action="append", default=None,
+                   help="[NXS=]DIR with *_edge.json from branch_runs edge at that nxs; "
+                        "repeatable; no NXS= means 60 (default 60=3D-sst/runs_pilot)")
     p.add_argument("--manifest", default=None, help="optional manifest.csv to join as m_* columns")
     p.add_argument("--force", action="store_true", help="rewrite npz files that already exist")
     a = p.parse_args()
     runs_dir = a.runs_dir if a.runs_dir.is_absolute() else SST_DIR / a.runs_dir
-    pilot_dir = a.pilot_dir if a.pilot_dir.is_absolute() else SST_DIR / a.pilot_dir
     (a.out / "runs").mkdir(parents=True, exist_ok=True)
-    edges = load_edges(pilot_dir)
+    edges = parse_pilot_dirs(a.pilot_dir)
     rdirs = sorted(d for d in runs_dir.iterdir() if d.is_dir())
     manifest = load_manifest(a.manifest, [d.name for d in rdirs])
 
     labels, skipped, feat_sets = [], [], set()
     for d in rdirs:
-        lab, why = export_run(d, a.out, a.rate, edges, a.force)
+        lab, why = export_run(d, a.out, a.rate, edges, a.force, manifest.get(d.name, {}))
         if lab is None:
             skipped.append((d.name, why))
             continue
@@ -275,7 +297,8 @@ def main():
     (a.out / "export_info.json").write_text(json.dumps(
         {"rate_hz": a.rate, "runs_dir": str(runs_dir), "n_exported": len(labels),
          "n_skipped": len(skipped), "feature_sets": [list(s) for s in feat_sets],
-         "pilot_edges_J": {str(k): v for k, v in edges.items()}}, indent=2))
+         "pilot_edges_J": {str(n): {str(k): v for k, v in e.items()} for n, e in edges.items()}},
+        indent=2))
     n_q = sum(1 for l in labels if l["quench"] == 1)
     by_type = {}
     for l in labels:
